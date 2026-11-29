@@ -40,7 +40,7 @@ class RobotDashboardController extends Controller
             ->latest()->orderByDesc('id')->take(8)->get();
         $latestDetection = $cameraDetections->first();
         $cameraSetting = CameraSetting::forRobot($robotId);
-        $workspaceInsights = in_array($activePage, ['overview', 'evaluation'], true) ? $this->insights->snapshot($robotId) : null;
+        $workspaceInsights = $activePage === 'overview' ? $this->insights->snapshot($robotId) : null;
 
         return view('robot.dashboard', compact('activePage', 'dashboardPages', 'latestLog', 'logs', 'filters', 'robotId', 'robotOptions', 'workspaceInsights', 'recentCommands', 'cameraDetections', 'latestDetection', 'cameraSetting'));
     }
@@ -76,11 +76,6 @@ class RobotDashboardController extends Controller
                 'route' => 'robot.dashboard.dataset-capture',
                 'description' => 'Capture YOLO26n training photos remotely from your phone',
             ],
-            'capabilities' => [
-                'label' => 'Capabilities',
-                'route' => 'robot.dashboard.capabilities',
-                'description' => 'Connections & supported modules',
-            ],
             'waste' => [
                 'label' => 'Waste Sorting',
                 'route' => 'robot.dashboard.waste',
@@ -90,11 +85,6 @@ class RobotDashboardController extends Controller
                 'label' => 'Commands',
                 'route' => 'robot.dashboard.commands',
                 'description' => 'Queued actions & robot acknowledgements',
-            ],
-            'evaluation' => [
-                'label' => 'Evaluation',
-                'route' => 'robot.dashboard.evaluation',
-                'description' => 'Collection performance & activity trends',
             ],
             'logs' => [
                 'label' => 'Logs',

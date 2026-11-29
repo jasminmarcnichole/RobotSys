@@ -138,8 +138,11 @@ class PremiumWorkspaceTest extends TestCase
     {
         RobotLog::factory()->create(['detection_source' => 'laptop_camera', 'detected_object_label' => '<script>alert("review")</script>']);
         $this->actingAs(User::factory()->admin()->create())->get(route('robot.dashboard'))
-            ->assertOk()->assertDontSee('<script>alert("review")</script>', false)
-            ->assertSee('&lt;script&gt;alert(', false);
+            ->assertOk()
+            ->assertDontSee('<script>alert("review")</script>', false)
+            ->assertSee('&lt;script&gt;alert(', false)
+            ->assertDontSee('Workspace activity')
+            ->assertDontSee('Recent camera observations');
     }
 
     public function test_health_signals_cover_missing_stale_low_battery_full_bins_and_invalid_timestamps(): void
@@ -174,13 +177,19 @@ JS;
     public function test_evaluation_page_omits_battery_level_and_battery_trend(): void
     {
         RobotLog::factory()->create(['robot_id' => 'ROBOT-001', 'battery_level' => 88]);
+        $admin = User::factory()->admin()->create();
 
-        $this->actingAs(User::factory()->admin()->create())
-            ->get(route('robot.dashboard.evaluation', ['robot_id' => 'ROBOT-001']))
+        $this->actingAs($admin)
+            ->get(route('robot.dashboard', ['robot_id' => 'ROBOT-001']))
             ->assertOk()
             ->assertSee('Performance Evaluation')
-            ->assertSee('Recent camera observations')
+            ->assertDontSee('Workspace activity')
+            ->assertDontSee('Recent camera observations')
+            ->assertDontSee('wireless_status')
+            ->assertDontSee('evaluation_obstacle_count')
             ->assertDontSee('Battery level')
             ->assertDontSee('Battery trend');
+
+        $this->actingAs($admin)->get('/dashboard/evaluation')->assertNotFound();
     }
 }

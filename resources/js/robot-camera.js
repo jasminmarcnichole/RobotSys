@@ -1,5 +1,6 @@
 import { TensorFlowLiteVision } from './tflite-vision';
 import { requestJson, setMessage, setPill, setText } from './robot-ui';
+import { evaluatePickupOutcome } from './pickup-verification';
 
 export function setupCamera(dashboard) {
     const get = (id) => document.getElementById(id);
@@ -37,8 +38,89 @@ export function setupCamera(dashboard) {
     let streamPreviewState = 'idle';
     let consecutiveDetections = 0;
     let lastAutoGrabAt = 0;
+    let verifyingPickup = false;
+    let lastTargetMeta = null;
     const frameTimeout = 5000;
     const robotControlBase = (dashboard.urls?.robotControl || 'http://192.168.4.1').replace(/\/+$/, '');
+    const isMixedContentControl = window.location?.protocol === 'https:' && robotControlBase.startsWith('http://');
+    const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+    async function readEsp32Status() {
+        if (isMixedContentControl) {
+            return null;
+        }
+        try {
+            const response = await fetch(`${robotControlBase}/status`, {
+                method: 'GET',
+                mode: 'cors',
+                cache: 'no-store',
+                signal: globalThis.AbortSignal?.timeout?.(1200),
+            });
+            if (!response.ok) {
+                return null;
+            }
+            return await response.json();
+        } catch {
+            return null;
+        }
+    }
+
+    async function recordPickupOutcome({ outcome, bin, label = null, confidence = null, method = 'camera_only', remarks = null }) {
+        if (!dashboard.urls?.pickups) {
+            return null;
+        }
+        const result = await requestJson(dashboard.urls.pickups, {
+            method: 'POST',
+            body: JSON.stringify({
+                robot_id: dashboard.robotId,
+                outcome,
+                bin,
+                detected_object_label: label,
+                detection_confidence: confidence,
+                verification_method: method,
+                remarks,
+            }),
+        });
+        if (result?.data) {
+            window.dispatchEvent(new CustomEvent('robot:pickup-recorded', { detail: result.data }));
+        }
+        const prefix = outcome === 'success' ? 'Verified SUCCESS' : 'Verified FAILED';
+        setText('armGrabStatus', `${prefix} (${method.replace(/_/g, ' ')}) — ${result?.message ?? `${bin} bin updated.`}`);
+        return result;
+    }
+
+    async function recordManualPickup(outcome) {
+        if (verifyingPickup) {
+            return;
+        }
+        const detection = selectedDetection();
+        const bin = detection ? getTargetBin(detection) : (lastTargetMeta?.bin ?? 'general');
+        const label = detection?.label ?? lastTargetMeta?.label ?? null;
+        const confidence = detection?.score !== undefined
+            ? Number((detection.score * 100).toFixed(2))
+            : (lastTargetMeta?.score !== undefined ? Number((lastTargetMeta.score * 100).toFixed(2)) : null);
+        if (!label && !lastTargetMeta) {
+            return;
+        }
+        verifyingPickup = true;
+        controls();
+        setText('armGrabStatus', `Recording manual ${outcome} (${bin} bin)...`);
+        try {
+            await recordPickupOutcome({
+                outcome,
+                bin,
+                label,
+                confidence,
+                method: 'manual_override',
+                remarks: `Operator manually recorded ${outcome} pickup for ${bin} bin.`,
+            });
+        } catch (error) {
+            setText('armGrabStatus', error.message || 'Could not record pickup outcome.');
+        } finally {
+            verifyingPickup = false;
+            controls();
+        }
+    }
 
     function getAimDirection(detection, canvas) {
         if (!detection?.bbox || !canvas?.width) {
@@ -66,22 +148,148 @@ export function setupCamera(dashboard) {
     }
 
     async function triggerRobotGrab(detection = selectedDetection(), canvas = lastFrame?.canvas) {
-        if (!detection) {
+        if (!detection || verifyingPickup) {
             return;
         }
-        const dir = getAimDirection(detection, canvas);
-        const bin = getTargetBin(detection);
-        setText('armGrabStatus', `Sending grab (aim=${dir.toUpperCase()}, bin=${bin.toUpperCase()})...`);
+        const target = {
+            label: detection.label,
+            score: detection.score,
+            bbox: detection.bbox ? { ...detection.bbox } : null,
+        };
+        const dir = getAimDirection(target, canvas);
+        const bin = getTargetBin(target);
+        lastTargetMeta = { ...target, dir, bin };
+        verifyingPickup = true;
+        const runToken = generation;
+        controls();
+
         try {
-            const response = await fetch(`${robotControlBase}/grab?dir=${encodeURIComponent(dir)}&bin=${encodeURIComponent(bin)}`, {
-                method: 'GET',
-                mode: 'cors',
-                cache: 'no-store',
+            const beforeStatus = await readEsp32Status();
+            const beforeCenterCm = Number.isFinite(Number(beforeStatus?.center)) ? Number(beforeStatus.center) : null;
+            let afterCenterCm = null;
+            let esp32GrabStarted = false;
+
+            if (!isMixedContentControl) {
+                setText('armGrabStatus', `Contacting ESP32 (aim=${dir.toUpperCase()}, bin=${bin.toUpperCase()})...`);
+                try {
+                    const response = await fetch(`${robotControlBase}/grab?dir=${encodeURIComponent(dir)}&bin=${encodeURIComponent(bin)}`, {
+                        method: 'GET',
+                        mode: 'cors',
+                        cache: 'no-store',
+                        signal: globalThis.AbortSignal?.timeout?.(1500),
+                    });
+                    const text = (await response.text()).trim();
+                    if (text.includes('BUSY_OR_COOLDOWN')) {
+                        setText('armGrabStatus', 'Robot ESP32 is busy or cooling down — try again in a moment.');
+                        return;
+                    }
+                    esp32GrabStarted = text.includes('GRAB_STARTED');
+                    if (esp32GrabStarted) {
+                        setText('armGrabStatus', `Arm grabbing (${bin.toUpperCase()} bin) — waiting for arm to return home...`);
+                        const deadline = Date.now() + 15000;
+                        while (Date.now() < deadline && runToken === generation) {
+                            await sleep(500);
+                            const currentStatus = await readEsp32Status();
+                            if (!currentStatus || currentStatus.state !== 'GRABBING') {
+                                break;
+                            }
+                        }
+                        await sleep(800);
+                        const afterStatus = await readEsp32Status();
+                        afterCenterCm = Number.isFinite(Number(afterStatus?.center)) ? Number(afterStatus.center) : null;
+                    }
+                } catch {
+                    esp32GrabStarted = false;
+                }
+            }
+
+            const canCheckLiveCamera = runToken === generation && mode === 'live' && source && source !== 'uploaded_image';
+
+            if (!esp32GrabStarted) {
+                if (!canCheckLiveCamera) {
+                    setText('armGrabStatus', 'ESP32 offline — start a live camera for auto-verify, or tap Record Success / Record Failed.');
+                    return;
+                }
+                for (let seconds = 3; seconds >= 1; seconds--) {
+                    if (runToken !== generation || mode !== 'live') {
+                        return;
+                    }
+                    setText('armGrabStatus', `Software verify (${bin.toUpperCase()} bin): remove/move object now — checking camera in ${seconds}s...`);
+                    await sleep(1000);
+                }
+            }
+
+            if (runToken !== generation || mode !== 'live' || !source || source === 'uploaded_image') {
+                if (esp32GrabStarted) {
+                    setText('armGrabStatus', 'Arm grab finished (camera not live) — tap Record Success or Record Failed to log.');
+                }
+                return;
+            }
+
+            setText('armGrabStatus', 'Verifying pickup from live camera (2 frames)...');
+            const afterFrames = [];
+            for (let attempt = 0; attempt < 2; attempt++) {
+                if (runToken !== generation || mode !== 'live') {
+                    return;
+                }
+                if (attempt > 0) {
+                    await sleep(450);
+                }
+                const afterCanvas = await captureFrame();
+                if (!afterCanvas || runToken !== generation || mode !== 'live') {
+                    continue;
+                }
+                const result = await vision.detect(afterCanvas);
+                if (runToken !== generation || mode !== 'live') {
+                    return;
+                }
+                const rawDetections = normalizeDetections(result, afterCanvas);
+                const filtered = rawDetections.filter((item) => item.score >= threshold());
+                afterFrames.push(filtered);
+                lastFrame = {
+                    canvas: afterCanvas,
+                    rawDetections,
+                    detections: filtered,
+                    inferenceMs: result.inferenceMs,
+                    engine: result.engine ?? null,
+                    engineMode: result.engineMode ?? null,
+                    saved: false,
+                    source,
+                    modelId,
+                };
+                if (source === 'esp32_camera' && streamPreviewState !== 'live') {
+                    showFrame(afterCanvas);
+                }
+                selectedIndex = 0;
+                updateResult();
+            }
+
+            if (!afterFrames.length) {
+                setText('armGrabStatus', 'Could not capture verification frame — tap Record Success or Record Failed.');
+                return;
+            }
+
+            const evaluation = evaluatePickupOutcome({
+                targetDetection: target,
+                afterFrames,
+                beforeCenterCm,
+                afterCenterCm,
             });
-            const text = await response.text();
-            setText('armGrabStatus', `Robot ESP32: ${text}`);
-        } catch {
-            setText('armGrabStatus', 'Could not reach Main ESP32 (192.168.4.1)');
+
+            await recordPickupOutcome({
+                outcome: evaluation.outcome,
+                bin,
+                label: target.label,
+                confidence: Number((target.score * 100).toFixed(2)),
+                method: evaluation.method,
+                remarks: evaluation.reason,
+            });
+            lastAutoGrabAt = Date.now();
+        } catch (error) {
+            setText('armGrabStatus', error.message || 'Pickup verification failed.');
+        } finally {
+            verifyingPickup = false;
+            controls();
         }
     }
 
@@ -107,7 +315,9 @@ export function setupCamera(dashboard) {
         setDisabled('stopCameraButton', !source && mode !== 'loading');
         setDisabled('liveDetectionButton', busy || !source || source === 'uploaded_image');
         setDisabled('captureDetectionButton', busy || mode !== 'live' || !selectedDetection());
-        setDisabled('grabDetectedWasteButton', busy || !selectedDetection());
+        setDisabled('grabDetectedWasteButton', busy || verifyingPickup || !selectedDetection());
+        setDisabled('recordPickupSuccessButton', busy || verifyingPickup || (!selectedDetection() && !lastTargetMeta));
+        setDisabled('recordPickupFailedButton', busy || verifyingPickup || (!selectedDetection() && !lastTargetMeta));
         setDisabled('saveCameraDetectionButton', saving || mode !== 'review' || !selectedDetection() || !material.value || lastFrame?.saved);
         setDisabled('cameraImageInput', busy);
         setDisabled('cameraDeviceSelect', busy || Boolean(source && source !== 'uploaded_image'));
@@ -441,9 +651,16 @@ export function setupCamera(dashboard) {
         if (mode !== 'live' || token !== generation) {
             return;
         }
+        if (verifyingPickup) {
+            timer = setTimeout(() => tick(token), 500);
+            return;
+        }
         try {
             const frame = await captureFrame();
-            if (token !== generation || mode !== 'live') {
+            if (token !== generation || mode !== 'live' || verifyingPickup) {
+                if (mode === 'live' && token === generation && verifyingPickup) {
+                    timer = setTimeout(() => tick(token), 500);
+                }
                 return;
             }
             if (frame && await infer(frame, token)) {
@@ -453,10 +670,10 @@ export function setupCamera(dashboard) {
                 }
                 if (lastFrame.detections.length) {
                     consecutiveDetections++;
-                    if (get('autoGrabToggle')?.checked && consecutiveDetections >= 2 && (Date.now() - lastAutoGrabAt > 6500)) {
+                    if (get('autoGrabToggle')?.checked && !verifyingPickup && consecutiveDetections >= 2 && (Date.now() - lastAutoGrabAt > 6500)) {
                         lastAutoGrabAt = Date.now();
                         consecutiveDetections = 0;
-                        triggerRobotGrab(selectedDetection(), frame);
+                        await triggerRobotGrab(selectedDetection(), frame);
                     }
                 } else {
                     consecutiveDetections = 0;
@@ -815,6 +1032,8 @@ export function setupCamera(dashboard) {
     modelSelect?.addEventListener('change', changeModel);
     get('saveCameraDetectionButton')?.addEventListener('click', save);
     get('grabDetectedWasteButton')?.addEventListener('click', () => triggerRobotGrab());
+    get('recordPickupSuccessButton')?.addEventListener('click', () => recordManualPickup('success'));
+    get('recordPickupFailedButton')?.addEventListener('click', () => recordManualPickup('failed'));
     material.addEventListener('change', () => {
         updateResult();
         controls();

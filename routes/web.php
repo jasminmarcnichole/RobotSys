@@ -5,6 +5,7 @@ use App\Http\Controllers\CameraDetectionController;
 use App\Http\Controllers\CameraSettingController;
 use App\Http\Controllers\DatasetCaptureController;
 use App\Http\Controllers\OnboardVisionController;
+use App\Http\Controllers\PickupOutcomeController;
 use App\Http\Controllers\RobotCommandController;
 use App\Http\Controllers\RobotDashboardController;
 use App\Http\Controllers\RobotInsightsController;
@@ -59,10 +60,6 @@ Route::middleware(['auth', 'can:access-admin'])
                     ->defaults('page', 'dataset-capture')
                     ->name('robot.dashboard.dataset-capture');
 
-                Route::get('/dashboard/capabilities', 'index')
-                    ->defaults('page', 'capabilities')
-                    ->name('robot.dashboard.capabilities');
-
                 Route::get('/dashboard/waste-sorting', 'index')
                     ->defaults('page', 'waste')
                     ->name('robot.dashboard.waste');
@@ -70,10 +67,6 @@ Route::middleware(['auth', 'can:access-admin'])
                 Route::get('/dashboard/commands', 'index')
                     ->defaults('page', 'commands')
                     ->name('robot.dashboard.commands');
-
-                Route::get('/dashboard/evaluation', 'index')
-                    ->defaults('page', 'evaluation')
-                    ->name('robot.dashboard.evaluation');
 
                 Route::get('/dashboard/logs', 'index')
                     ->defaults('page', 'logs')
@@ -134,6 +127,14 @@ Route::middleware(['auth', 'can:access-admin'])
 
             Route::post('/robot/log', [RobotLogController::class, 'store'])
                 ->name('dashboard.robot.log');
+
+            Route::post('/robot/pickups', [PickupOutcomeController::class, 'store'])
+                ->middleware('throttle:60,1,robot-pickups')
+                ->name('dashboard.robot.pickups.store');
+
+            Route::post('/robot/bins/reset', [PickupOutcomeController::class, 'resetBins'])
+                ->middleware('throttle:20,1,robot-bins-reset')
+                ->name('dashboard.robot.bins.reset');
 
             Route::post('/robot/command', [RobotCommandController::class, 'store'])
                 ->middleware('throttle:robot-command')

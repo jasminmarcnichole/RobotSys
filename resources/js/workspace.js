@@ -120,20 +120,22 @@ if (dashboard) {
             }
         }
         const reviewContainer = insightsPanel.querySelector('[data-insight-reviews]');
-        const rows = data.recent_observations.map((review) => {
-            const row = document.createElement('div');
-            row.className = 'flex min-w-0 items-start justify-between gap-3 py-3';
-            const content = document.createElement('div'); content.className = 'min-w-0';
-            const title = document.createElement('p'); title.className = 'break-words text-sm font-semibold'; title.textContent = review.label;
-            const subtitle = document.createElement('p'); subtitle.className = 'mt-1 break-words text-xs text-zinc-500'; subtitle.textContent = `${review.category} · ${review.source}`;
-            const time = document.createElement('time'); time.dateTime = review.reported_at; time.className = 'mt-1 block text-xs text-zinc-400'; time.textContent = dateLabel(review.reported_at);
-            const confidence = document.createElement('span'); confidence.className = 'shrink-0 text-xs text-zinc-500'; confidence.textContent = review.confidence === null ? '—' : `${Math.round(review.confidence)}%`;
-            content.append(title, subtitle, time); row.append(content, confidence); return row;
-        });
-        if (!rows.length) {
-            const empty = document.createElement('p'); empty.className = 'empty-state'; empty.textContent = 'Your saved camera observations will appear here.'; rows.push(empty);
+        if (reviewContainer) {
+            const rows = data.recent_observations.map((review) => {
+                const row = document.createElement('div');
+                row.className = 'flex min-w-0 items-start justify-between gap-3 py-3';
+                const content = document.createElement('div'); content.className = 'min-w-0';
+                const title = document.createElement('p'); title.className = 'break-words text-sm font-semibold'; title.textContent = review.label;
+                const subtitle = document.createElement('p'); subtitle.className = 'mt-1 break-words text-xs text-zinc-500'; subtitle.textContent = `${review.category} · ${review.source}`;
+                const time = document.createElement('time'); time.dateTime = review.reported_at; time.className = 'mt-1 block text-xs text-zinc-400'; time.textContent = dateLabel(review.reported_at);
+                const confidence = document.createElement('span'); confidence.className = 'shrink-0 text-xs text-zinc-500'; confidence.textContent = review.confidence === null ? '—' : `${Math.round(review.confidence)}%`;
+                content.append(title, subtitle, time); row.append(content, confidence); return row;
+            });
+            if (!rows.length) {
+                const empty = document.createElement('p'); empty.className = 'empty-state'; empty.textContent = 'Your saved camera observations will appear here.'; rows.push(empty);
+            }
+            reviewContainer.replaceChildren(...rows);
         }
-        reviewContainer.replaceChildren(...rows);
         insightsPanel.querySelector('[data-insights-updated]').textContent = `Today (${data.timezone}) · Refreshed ${new Date(data.generated_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
     }
 

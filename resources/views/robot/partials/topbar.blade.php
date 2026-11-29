@@ -5,10 +5,8 @@
         'camera' => 'scan-line',
         'camera-settings' => 'settings-2',
         'dataset-capture' => 'camera',
-        'capabilities' => 'cpu',
         'waste' => 'trash-2',
         'commands' => 'command',
-        'evaluation' => 'chart-no-axes-combined',
         'logs' => 'clipboard-list',
     ];
 @endphp

@@ -22,7 +22,13 @@
         </article>
     </div>
     <section aria-labelledby="load-heading" class="workspace-panel">
-        <div class="section-heading"><h3 id="load-heading">Collection load</h3><img src="{{ asset('icons/package.svg') }}" class="size-4 opacity-70" alt="" aria-hidden="true"></div>
+        <div class="section-heading">
+            <h3 id="load-heading">Collection load</h3>
+            <button id="resetBinsButton" type="button" class="button button-secondary text-xs">
+                <img src="{{ asset('icons/refresh-cw.svg') }}" class="size-3.5" alt="" aria-hidden="true">
+                <span>Empty / Reset Bins</span>
+            </button>
+        </div>
         <div class="flex flex-wrap items-end justify-between gap-4 py-5">
             <div>
                 <p class="text-sm text-zinc-500">Total collected</p>
@@ -35,7 +41,7 @@
         </div>
         <div class="progress-track"><span id="load_capacity_bar" class="progress-fill bg-emerald-600" style="width: {{ $loadCapacityUsage }}%"></span></div>
         <div class="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-zinc-100 pt-4 text-xs text-zinc-500">
-            <span>Count-based estimate from robot telemetry.</span>
+            <span id="resetBinsStatus" role="status" aria-live="polite">Count-based estimate from verified pickups and robot telemetry.</span>
             <a href="{{ route('robot.dashboard.camera', ['robot_id' => $robotId]) }}" class="text-link">Review camera detections<img src="{{ asset('icons/arrow-right.svg') }}" class="size-4" alt="" aria-hidden="true"></a>
         </div>
     </section>

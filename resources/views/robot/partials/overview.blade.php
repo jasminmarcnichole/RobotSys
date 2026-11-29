@@ -18,27 +18,50 @@
             <div class="metric-heading"><h3>Pickup success</h3><img src="{{ asset('icons/check.svg') }}" class="size-4" alt="" aria-hidden="true"></div>
             <p class="metric-value"><span id="success_rate">{{ $totalPickups > 0 ? $successRate : '--' }}</span><span class="metric-unit">%</span></p>
             <p class="mt-4 text-xs text-zinc-500">Successful / total attempts</p>
-            <p id="evaluation_collection_note" class="mt-1 text-sm font-medium text-zinc-700">{{ $totalPickups > 0 ? $totalPickups.' pickup attempts' : 'Awaiting pickups' }}</p>
+            <p id="overview_collection_note" class="mt-1 text-sm font-medium text-zinc-700">{{ $totalPickups > 0 ? $totalPickups.' pickup attempts' : 'Awaiting pickups' }}</p>
         </article>
     </div>
-    <div class="grid gap-6 xl:grid-cols-[1.25fr_1fr]">
-        <section aria-labelledby="collection-heading" class="workspace-panel">
-            <div class="section-heading"><h2 id="collection-heading">Collection activity</h2><a href="{{ route('robot.dashboard.evaluation', ['robot_id' => $robotId]) }}" class="text-link">Evaluation<img src="{{ asset('icons/arrow-right.svg') }}" class="size-4" alt="" aria-hidden="true"></a></div>
-            <dl class="divide-y divide-zinc-100">
-                <div class="data-row"><dt class="flex items-center gap-3"><span class="size-2 rounded-full bg-emerald-600" aria-hidden="true"></span>Successful pickups</dt><dd id="successful_pickup_count" class="text-lg font-semibold tabular-nums">{{ $successfulPickups }}</dd></div>
-                <div class="data-row"><dt class="flex items-center gap-3"><span class="size-2 rounded-full bg-red-500" aria-hidden="true"></span>Failed pickups</dt><dd id="failed_pickup_count" class="text-lg font-semibold tabular-nums">{{ $failedPickups }}</dd></div>
-                <div class="data-row"><dt class="flex items-center gap-3"><span class="size-2 rounded-full bg-amber-500" aria-hidden="true"></span>Obstacle events</dt><dd id="obstacle_count" class="text-lg font-semibold tabular-nums">{{ $obstacleCount }}</dd></div>
-                <div class="data-row"><dt class="flex items-center gap-3"><img src="{{ asset('icons/wifi.svg') }}" class="size-4 opacity-70" alt="" aria-hidden="true">Telemetry</dt><dd id="wireless_status" class="text-right text-sm font-medium">{{ $wirelessStatus }}</dd></div>
-            </dl>
-        </section>
-        <section aria-labelledby="operations-heading" class="workspace-panel">
-            <div class="section-heading"><h2 id="operations-heading">Operations</h2></div>
-            <div class="divide-y divide-zinc-100">
-                <a href="{{ route('robot.dashboard.commands', ['robot_id' => $robotId]) }}" class="operation-link"><img src="{{ asset('icons/command.svg') }}" class="size-5 opacity-75" alt="" aria-hidden="true"><span class="flex-1">Robot commands</span><img src="{{ asset('icons/arrow-right.svg') }}" class="size-4 opacity-60" alt="" aria-hidden="true"></a>
-                <a href="{{ route('robot.dashboard.waste', ['robot_id' => $robotId]) }}" class="operation-link"><img src="{{ asset('icons/trash-2.svg') }}" class="size-5 opacity-75" alt="" aria-hidden="true"><span class="flex-1">Waste sorting</span><img src="{{ asset('icons/arrow-right.svg') }}" class="size-4 opacity-60" alt="" aria-hidden="true"></a>
-                <a href="{{ route('robot.dashboard.logs', ['robot_id' => $robotId]) }}" class="operation-link"><img src="{{ asset('icons/clipboard-list.svg') }}" class="size-5 opacity-75" alt="" aria-hidden="true"><span class="flex-1">Activity logs</span><img src="{{ asset('icons/arrow-right.svg') }}" class="size-4 opacity-60" alt="" aria-hidden="true"></a>
-            </div>
-        </section>
-    </div>
-    @include('robot.partials.workspace-insights', ['showBatteryTrend' => false])
+    <section aria-labelledby="collection-heading" class="workspace-panel">
+        <div class="section-heading"><h2 id="collection-heading">Collection activity</h2></div>
+        <dl class="divide-y divide-zinc-100">
+            <div class="data-row"><dt class="flex items-center gap-3"><span class="size-2 rounded-full bg-emerald-600" aria-hidden="true"></span>Successful pickups</dt><dd id="successful_pickup_count" class="text-lg font-semibold tabular-nums">{{ $successfulPickups }}</dd></div>
+            <div class="data-row"><dt class="flex items-center gap-3"><span class="size-2 rounded-full bg-red-500" aria-hidden="true"></span>Failed pickups</dt><dd id="failed_pickup_count" class="text-lg font-semibold tabular-nums">{{ $failedPickups }}</dd></div>
+            <div class="data-row"><dt class="flex items-center gap-3"><span class="size-2 rounded-full bg-amber-500" aria-hidden="true"></span>Obstacle events</dt><dd id="obstacle_count" class="text-lg font-semibold tabular-nums">{{ $obstacleCount }}</dd></div>
+        </dl>
+    </section>
+    <section id="evaluation" class="flex flex-col gap-6" aria-labelledby="evaluation-heading">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+            <h2 id="evaluation-heading" class="text-base font-semibold">Performance Evaluation</h2>
+            <a href="{{ route('robot.dashboard.logs', ['robot_id' => $robotId]) }}" class="text-link">View records<img src="{{ asset('icons/arrow-right.svg') }}" class="size-4" alt="" aria-hidden="true"></a>
+        </div>
+        <div class="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+            <article class="metric-card">
+                <div class="metric-heading"><h3>Object confidence</h3><img src="{{ asset('icons/scan-line.svg') }}" class="size-4" alt="" aria-hidden="true"></div>
+                <p class="metric-value"><span id="evaluation_detection_accuracy">{{ ($latestDetection ?? null)?->detection_confidence !== null ? $detectionConfidence : '--' }}</span><span class="metric-unit">%</span></p>
+                <div class="progress-track mt-4"><span id="evaluation_detection_accuracy_bar" class="progress-fill bg-blue-600" style="width: {{ $detectionConfidence }}%"></span></div>
+                <p id="evaluation_detection_note" class="mt-3 text-xs text-zinc-500">{{ ($latestDetection ?? null)?->detected_object_label ?? 'Awaiting a saved detection' }}</p>
+            </article>
+            <article class="metric-card">
+                <div class="metric-heading"><h3>Pickup success</h3><img src="{{ asset('icons/check.svg') }}" class="size-4" alt="" aria-hidden="true"></div>
+                <p class="metric-value"><span id="evaluation_collection_success">{{ $totalPickups > 0 ? $successRate : '--' }}</span><span class="metric-unit">%</span></p>
+                <div class="progress-track mt-4"><span id="evaluation_collection_success_bar" class="progress-fill bg-emerald-600" style="width: {{ $successRate }}%"></span></div>
+                <p id="evaluation_collection_note" class="mt-3 text-xs text-zinc-500">{{ $totalPickups }} pickup attempts</p>
+            </article>
+            <article class="metric-card">
+                <div class="metric-heading"><h3>Reference load</h3><img src="{{ asset('icons/package.svg') }}" class="size-4" alt="" aria-hidden="true"></div>
+                <p class="metric-value"><span id="evaluation_load_capacity">{{ $latestLog ? $loadCapacityUsage : '--' }}</span><span class="metric-unit">%</span></p>
+                <div class="progress-track mt-4"><span id="evaluation_load_capacity_bar" class="progress-fill bg-amber-500" style="width: {{ $loadCapacityUsage }}%"></span></div>
+                <p id="evaluation_load_note" class="mt-3 text-xs text-zinc-500">{{ $totalWasteCount }} / {{ $loadCapacityLimit }}-item reference</p>
+            </article>
+            <article class="metric-card">
+                <div class="metric-heading"><h3>Measured accuracy</h3><img src="{{ asset('icons/chart-no-axes-combined.svg') }}" class="size-4" alt="" aria-hidden="true"></div>
+                <p class="mt-5 text-xl font-semibold">Not evaluated</p>
+                <p class="mt-4 text-xs leading-5 text-zinc-500">No labelled validation results available.</p>
+            </article>
+        </div>
+        <div class="flex items-start gap-3 border-y border-zinc-200 py-4 text-sm leading-6 text-zinc-600">
+            <img src="{{ asset('icons/circle-help.svg') }}" class="mt-1 size-4 shrink-0" alt="" aria-hidden="true">
+            <p>Confidence is the model's score for an object, not measured accuracy. Load is an item-count estimate, not measured bin volume.</p>
+        </div>
+    </section>
 </section>

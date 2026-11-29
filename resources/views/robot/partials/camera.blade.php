@@ -143,9 +143,17 @@
                     <input type="checkbox" id="autoGrabToggle" @checked($cameraSetting->auto_grab_enabled ?? false) class="size-4 accent-emerald-700">
                 </label>
                 <button id="grabDetectedWasteButton" type="button" disabled class="button button-secondary mt-2.5 w-full">
-                    <span>Grab &amp; Sort Detected Waste Now</span>
+                    <span>Grab &amp; Verify Pickup Now</span>
                 </button>
-                <p id="armGrabStatus" class="mt-1.5 text-xs text-zinc-600" role="status">Arm ready (192.168.4.1)</p>
+                <div class="mt-2 grid grid-cols-2 gap-2">
+                    <button id="recordPickupSuccessButton" type="button" disabled class="button border-emerald-300 bg-emerald-50 text-xs text-emerald-900 hover:bg-emerald-100 disabled:opacity-45">
+                        <span>Record Success</span>
+                    </button>
+                    <button id="recordPickupFailedButton" type="button" disabled class="button border-red-200 bg-red-50 text-xs text-red-900 hover:bg-red-100 disabled:opacity-45">
+                        <span>Record Failed</span>
+                    </button>
+                </div>
+                <p id="armGrabStatus" class="mt-1.5 text-xs text-zinc-600" role="status">Software verification ready — start camera or connect ESP32 (192.168.4.1)</p>
             </div>
             <img id="cameraEvidencePreview" class="mt-4 hidden aspect-video w-full rounded-xl border border-zinc-200 bg-zinc-100 object-contain" alt="Frame selected for operator review">
             <button type="button" class="text-link mt-2 text-xs disabled:cursor-not-allowed disabled:opacity-40" data-reviewed-download disabled><img src="{{ asset('icons/arrow-down-to-line.svg') }}" class="size-3.5" alt="" aria-hidden="true">Download review frame</button>

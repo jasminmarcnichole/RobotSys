@@ -141,6 +141,7 @@ if (dashboard) {
         setText('evaluation_battery_endurance', data ? battery : '--');
         setText('evaluation_load_capacity', data ? load : '--');
         setText('evaluation_obstacle_count', data ? count(data.obstacle_count) : '--');
+        setText('overview_collection_note', attempts ? `${attempts} pickup attempts` : 'Awaiting pickups');
         setText('evaluation_collection_note', `${attempts} pickup attempts`);
         setText('evaluation_battery_note', `Runtime ${duration(data?.operating_duration)}`);
         setText('evaluation_load_note', `${total} / ${capacity} items`);
@@ -572,6 +573,38 @@ if (dashboard) {
         fetchArmEndpoint('/arm/config', null, { updateSliders: true, preferLocalPoses: Boolean(localStorage.getItem(STORAGE_KEY)) });
     }
     document.getElementById('refreshDashboardButton')?.addEventListener('click', refresh);
+    window.addEventListener('robot:pickup-recorded', ({ detail }) => {
+        if (detail) {
+            updateTelemetry(detail);
+        } else {
+            refresh();
+        }
+    });
+
+    const resetBinsBtn = document.getElementById('resetBinsButton');
+    if (resetBinsBtn && dashboard.urls?.resetBins) {
+        resetBinsBtn.addEventListener('click', async () => {
+            if (!window.confirm('Empty both rear bins and reset plastic waste, general waste, and reference load to 0%?')) {
+                return;
+            }
+            resetBinsBtn.disabled = true;
+            setText('resetBinsStatus', 'Resetting bin counts...');
+            try {
+                const result = await requestJson(dashboard.urls.resetBins, {
+                    method: 'POST',
+                    body: JSON.stringify({ robot_id: dashboard.robotId }),
+                });
+                if (result?.data) {
+                    updateTelemetry(result.data);
+                }
+                setText('resetBinsStatus', result?.message || 'Bins emptied — counts reset to 0%.');
+            } catch (error) {
+                setText('resetBinsStatus', error.message || 'Could not reset bins.');
+            } finally {
+                resetBinsBtn.disabled = false;
+            }
+        });
+    }
     document.addEventListener('visibilitychange', () => document.hidden ? clearTimeout(pollTimer) : refresh());
     window.addEventListener('pagehide', () => clearTimeout(pollTimer));
     window.addEventListener('pagehide', () => clearInterval(readinessTimer));

@@ -72,6 +72,8 @@
                 cameraSettings: @json(route('dashboard.camera.settings.update')),
                 cameraSettingsReset: @json(route('dashboard.camera.settings.reset')),
                 datasetCapture: @json(route('dashboard.camera.dataset-capture.store')),
+                pickups: @json(route('dashboard.robot.pickups.store')),
+                resetBins: @json(route('dashboard.robot.bins.reset')),
                 visionLatest: @json(route('dashboard.vision.latest')),
             },
             vision: {
