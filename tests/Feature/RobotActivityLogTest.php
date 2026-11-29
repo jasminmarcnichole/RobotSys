@@ -163,6 +163,64 @@ class RobotActivityLogTest extends TestCase
         $this->getJson('/dashboard/logs/export?from=bad')->assertUnprocessable()->assertJsonValidationErrors('from');
     }
 
+    public function test_logs_table_shows_only_pickup_waste_category_and_confidence_columns(): void
+    {
+        $wasteRecord = RobotLog::factory()->create([
+            'robot_id' => 'ROBOT-001',
+            'detection_source' => 'robot_sensor',
+            'successful_pickup_count' => 4,
+            'failed_pickup_count' => 2,
+            'plastic_waste_count' => 3,
+            'general_waste_count' => 1,
+            'plastic_bin_level' => 'Low',
+            'general_bin_level' => 'Low',
+            'last_detected_trash_type' => 'Plastic Waste',
+            'detected_object_label' => 'plastic_bottle',
+            'detection_confidence' => 92.4,
+        ]);
+        RobotLog::factory()->create([
+            'robot_id' => 'ROBOT-001',
+            'detection_source' => 'laptop_camera',
+            'last_detected_trash_type' => 'Plastic Waste',
+            'detected_object_label' => 'browser_only_review',
+        ]);
+
+        $response = $this->actingAs(User::factory()->admin()->create())
+            ->get(route('robot.dashboard.logs'));
+
+        $response
+            ->assertOk()
+            ->assertSee('Waste Sorting')
+            ->assertSee('Waste sorting summary')
+            ->assertSee('Plastic waste')
+            ->assertSee('General waste')
+            ->assertSee('Reported bin level')
+            ->assertSee('Collection load')
+            ->assertSee('Empty / Reset Bins')
+            ->assertSee('20%')
+            ->assertSee('Successful pickups')
+            ->assertSee('Waste counts')
+            ->assertSee('Category / object')
+            ->assertSee('Confidence')
+            ->assertSee('4 successful')
+            ->assertSee('3 plastic')
+            ->assertSee('1 general')
+            ->assertSee('Plastic Waste')
+            ->assertSee('plastic_bottle')
+            ->assertSee('92%')
+            ->assertDontSee('>browser_only_review<', false)
+            ->assertDontSee('logRobotId')
+            ->assertDontSee('Robot ID')
+            ->assertDontSee('2 failed')
+            ->assertDontSee('Robot / source')
+            ->assertDontSee('<th scope="col" class="text-right">Battery</th>', false)
+            ->assertDontSee('<th scope="col" class="text-right">Detected</th>', false)
+            ->assertDontSee('<th scope="col">Snapshot</th>', false)
+            ->assertDontSee('<th scope="col">Remarks</th>', false);
+
+        $this->assertSame([$wasteRecord->id], $response->viewData('logs')->pluck('id')->all());
+    }
+
     /** @return list<array<int, string|null>> */
     private function csvRows(string $content): array
     {

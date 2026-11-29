@@ -60,10 +60,6 @@ Route::middleware(['auth', 'can:access-admin'])
                     ->defaults('page', 'dataset-capture')
                     ->name('robot.dashboard.dataset-capture');
 
-                Route::get('/dashboard/waste-sorting', 'index')
-                    ->defaults('page', 'waste')
-                    ->name('robot.dashboard.waste');
-
                 Route::get('/dashboard/commands', 'index')
                     ->defaults('page', 'commands')
                     ->name('robot.dashboard.commands');

@@ -99,8 +99,9 @@ class PickupOutcomeTest extends TestCase
             ->assertSee('2 / 20-item reference');
 
         $this->actingAs($admin)
-            ->get(route('robot.dashboard.waste', ['robot_id' => 'ROBOT-001']))
+            ->get(route('robot.dashboard.logs', ['robot_id' => 'ROBOT-001']))
             ->assertOk()
+            ->assertSee('Waste Sorting')
             ->assertSee('10%')
             ->assertSee('Empty / Reset Bins');
     }

@@ -25,8 +25,12 @@ class RobotDashboardController extends Controller
         $latestLog = RobotLog::query()->telemetry()
             ->when(filled($selectedRobot), fn ($query) => $query->where('robot_id', $selectedRobot))
             ->latest()->orderByDesc('id')->first();
+        $logFilters = $filters;
+        if ($activePage === 'logs' && blank($logFilters['source'] ?? null)) {
+            $logFilters['source'] = 'robot_sensor';
+        }
         $logs = $activePage === 'logs'
-            ? RobotLog::query()->filtered($filters)->latest()->orderByDesc('id')
+            ? RobotLog::query()->filtered($logFilters)->latest()->orderByDesc('id')
                 ->paginate((int) ($filters['per_page'] ?? 15))->withQueryString()
             : null;
         $robotId = $selectedRobot ?? $latestLog?->robot_id ?? 'ROBOT-001';
@@ -76,11 +80,6 @@ class RobotDashboardController extends Controller
                 'route' => 'robot.dashboard.dataset-capture',
                 'description' => 'Capture YOLO26n training photos remotely from your phone',
             ],
-            'waste' => [
-                'label' => 'Waste Sorting',
-                'route' => 'robot.dashboard.waste',
-                'description' => 'Reported collection totals & bin levels',
-            ],
             'commands' => [
                 'label' => 'Commands',
                 'route' => 'robot.dashboard.commands',
@@ -89,7 +88,7 @@ class RobotDashboardController extends Controller
             'logs' => [
                 'label' => 'Logs',
                 'route' => 'robot.dashboard.logs',
-                'description' => 'Filter, inspect, and export recorded activity',
+                'description' => 'Waste sorting totals, bin levels, and recorded activity logs',
             ],
         ];
     }

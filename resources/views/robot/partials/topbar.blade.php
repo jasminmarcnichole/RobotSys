@@ -5,7 +5,6 @@
         'camera' => 'scan-line',
         'camera-settings' => 'settings-2',
         'dataset-capture' => 'camera',
-        'waste' => 'trash-2',
         'commands' => 'command',
         'logs' => 'clipboard-list',
     ];

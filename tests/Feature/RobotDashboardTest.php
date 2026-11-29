@@ -43,7 +43,6 @@ class RobotDashboardTest extends TestCase
             ->assertSee('Overview')
             ->assertSee('Dashboard pages')
             ->assertSee(route('robot.dashboard.camera'), false)
-            ->assertSee(route('robot.dashboard.waste'), false)
             ->assertSee(route('robot.dashboard.logs'), false)
             ->assertSee('Logout')
             ->assertSee('Running')
@@ -82,7 +81,6 @@ class RobotDashboardTest extends TestCase
         $admin = $this->adminUser();
 
         $pages = [
-            'robot.dashboard.waste' => 'Waste Sorting',
             'robot.dashboard.commands' => 'Command Panel',
             'robot.dashboard.logs' => 'Recent Activity Logs',
         ];
@@ -97,11 +95,12 @@ class RobotDashboardTest extends TestCase
 
         $this->actingAs($admin)->get('/dashboard/capabilities')->assertNotFound();
         $this->actingAs($admin)->get('/dashboard/evaluation')->assertNotFound();
+        $this->actingAs($admin)->get('/dashboard/waste-sorting')->assertNotFound();
     }
 
     public function test_waste_sorting_page_does_not_include_the_command_panel(): void
     {
-        $response = $this->actingAs($this->adminUser())->get(route('robot.dashboard.waste'));
+        $response = $this->actingAs($this->adminUser())->get(route('robot.dashboard.logs'));
 
         $response
             ->assertOk()
