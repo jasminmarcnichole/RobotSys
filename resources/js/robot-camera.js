@@ -1,6 +1,12 @@
 import { TensorFlowLiteVision } from './tflite-vision';
 import { requestJson, setMessage, setPill, setText } from './robot-ui';
 import { evaluatePickupOutcome } from './pickup-verification';
+import {
+    classifyDetectionZone,
+    evaluateBinFullSafety,
+    getAimDirection,
+    shouldShovelNudge,
+} from './autonomous-decision';
 
 export function setupCamera(dashboard) {
     const get = (id) => document.getElementById(id);
@@ -37,16 +43,24 @@ export function setupCamera(dashboard) {
     let previewTimer = null;
     let streamPreviewState = 'idle';
     let consecutiveDetections = 0;
+    let noDetectionFrames = 0;
+    let approachActive = false;
+    let binFullHalted = false;
     let lastAutoGrabAt = 0;
     let verifyingPickup = false;
     let lastTargetMeta = null;
+    let espLastProbeAt = 0;
+    let espLastStatus = null;
     const frameTimeout = 5000;
     const robotControlBase = (dashboard.urls?.robotControl || 'http://192.168.4.1').replace(/\/+$/, '');
     const isMixedContentControl = window.location?.protocol === 'https:' && robotControlBase.startsWith('http://');
     const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-    async function readEsp32Status() {
+    async function readEsp32Status({ force = false } = {}) {
         if (isMixedContentControl) {
+            return null;
+        }
+        if (!force && espLastStatus === null && espLastProbeAt > 0 && (Date.now() - espLastProbeAt < 8000)) {
             return null;
         }
         try {
@@ -54,15 +68,147 @@ export function setupCamera(dashboard) {
                 method: 'GET',
                 mode: 'cors',
                 cache: 'no-store',
-                signal: globalThis.AbortSignal?.timeout?.(1200),
+                signal: globalThis.AbortSignal?.timeout?.(850),
             });
+            espLastProbeAt = Date.now();
             if (!response.ok) {
+                espLastStatus = null;
                 return null;
             }
-            return await response.json();
+            const data = await response.json();
+            espLastStatus = data;
+            return data;
+        } catch {
+            espLastProbeAt = Date.now();
+            espLastStatus = null;
+            return null;
+        }
+    }
+
+    async function sendEsp32Cmd(c) {
+        if (isMixedContentControl) {
+            return null;
+        }
+        try {
+            const response = await fetch(`${robotControlBase}/cmd?c=${encodeURIComponent(c)}`, {
+                method: 'GET',
+                mode: 'cors',
+                cache: 'no-store',
+                signal: globalThis.AbortSignal?.timeout?.(850),
+            });
+            return response.ok ? await response.text() : null;
         } catch {
             return null;
         }
+    }
+
+    async function pulseEsp32Drive(c, durationMs) {
+        await sendEsp32Cmd(c);
+        await sleep(durationMs);
+        await sendEsp32Cmd('S');
+    }
+
+    async function captureFreshDetectionFrame(runToken) {
+        if (runToken !== generation || mode !== 'live' || !source || source === 'uploaded_image') {
+            return null;
+        }
+        const capturedCanvas = await captureFrame();
+        if (!capturedCanvas || runToken !== generation || mode !== 'live') {
+            return null;
+        }
+        const result = await vision.detect(capturedCanvas);
+        if (runToken !== generation || mode !== 'live') {
+            return null;
+        }
+        const rawDetections = normalizeDetections(result, capturedCanvas);
+        const filtered = rawDetections.filter((item) => item.score >= threshold());
+        lastFrame = {
+            canvas: capturedCanvas,
+            rawDetections,
+            detections: filtered,
+            inferenceMs: result.inferenceMs,
+            engine: result.engine ?? null,
+            engineMode: result.engineMode ?? null,
+            saved: false,
+            source,
+            modelId,
+        };
+        if (source === 'esp32_camera' && streamPreviewState !== 'live') {
+            showFrame(capturedCanvas);
+        }
+        selectedIndex = 0;
+        updateResult();
+        return { canvas: capturedCanvas, detections: filtered };
+    }
+
+    async function executeEsp32Grab({ dir, bin, zone, runToken }) {
+        if (isMixedContentControl) {
+            return { started: false, busy: false, afterCenterCm: null };
+        }
+        const url = `${robotControlBase}/grab?dir=${encodeURIComponent(dir)}&bin=${encodeURIComponent(bin)}&zone=${encodeURIComponent(zone)}`;
+        let text = '';
+        try {
+            let response = await fetch(url, {
+                method: 'GET',
+                mode: 'cors',
+                cache: 'no-store',
+                signal: globalThis.AbortSignal?.timeout?.(1500),
+            });
+            text = (await response.text()).trim();
+            if (text.includes('BUSY_OR_COOLDOWN')) {
+                await sleep(1100);
+                if (runToken !== generation) {
+                    return { started: false, busy: true, afterCenterCm: null };
+                }
+                response = await fetch(url, {
+                    method: 'GET',
+                    mode: 'cors',
+                    cache: 'no-store',
+                    signal: globalThis.AbortSignal?.timeout?.(1500),
+                });
+                text = (await response.text()).trim();
+            }
+        } catch {
+            return { started: false, busy: false, afterCenterCm: null };
+        }
+
+        if (text.includes('BUSY_OR_COOLDOWN')) {
+            return { started: false, busy: true, afterCenterCm: null };
+        }
+        if (!text.includes('GRAB_STARTED')) {
+            return { started: false, busy: false, afterCenterCm: null };
+        }
+
+        setText('armGrabStatus', `Arm grabbing (${zone.toUpperCase()} -> ${bin.toUpperCase()} ${bin === 'plastic' ? 'LEFT' : 'RIGHT'})...`);
+        const deadline = Date.now() + 15000;
+        while (Date.now() < deadline && runToken === generation) {
+            await sleep(500);
+            const currentStatus = await readEsp32Status({ force: true });
+            if (!currentStatus || currentStatus.state !== 'GRABBING') {
+                break;
+            }
+        }
+        await sleep(750);
+        const afterStatus = await readEsp32Status({ force: true });
+        const afterCenterCm = Number.isFinite(Number(afterStatus?.center)) ? Number(afterStatus.center) : null;
+        return { started: true, busy: false, afterCenterCm };
+    }
+
+    async function collectVerificationFrames(runToken) {
+        const frames = [];
+        for (let attempt = 0; attempt < 2; attempt++) {
+            if (runToken !== generation || mode !== 'live') {
+                return frames;
+            }
+            if (attempt > 0) {
+                await sleep(450);
+            }
+            const next = await captureFreshDetectionFrame(runToken);
+            if (next) {
+                frames.push(next.detections);
+            }
+        }
+        return frames;
     }
 
     async function recordPickupOutcome({ outcome, bin, label = null, confidence = null, method = 'camera_only', remarks = null }) {
@@ -122,20 +268,6 @@ export function setupCamera(dashboard) {
         }
     }
 
-    function getAimDirection(detection, canvas) {
-        if (!detection?.bbox || !canvas?.width) {
-            return 'center';
-        }
-        const centerX = detection.bbox.x + detection.bbox.width / 2;
-        if (centerX < canvas.width / 3) {
-            return 'left';
-        }
-        if (centerX > (canvas.width * 2) / 3) {
-            return 'right';
-        }
-        return 'center';
-    }
-
     function getTargetBin(detection) {
         if (material?.value) {
             return material.value.toLowerCase().includes('plastic') ? 'plastic' : 'general';
@@ -147,62 +279,42 @@ export function setupCamera(dashboard) {
         return 'general';
     }
 
-    async function triggerRobotGrab(detection = selectedDetection(), canvas = lastFrame?.canvas) {
+    async function triggerRobotGrab(detection = selectedDetection(), canvas = lastFrame?.canvas, options = {}) {
         if (!detection || verifyingPickup) {
             return;
         }
-        const target = {
+        let target = {
             label: detection.label,
             score: detection.score,
             bbox: detection.bbox ? { ...detection.bbox } : null,
         };
-        const dir = getAimDirection(target, canvas);
-        const bin = getTargetBin(target);
-        lastTargetMeta = { ...target, dir, bin };
+        let bin = getTargetBin(target);
         verifyingPickup = true;
         const runToken = generation;
         controls();
 
         try {
-            const beforeStatus = await readEsp32Status();
+            const beforeStatus = await readEsp32Status({ force: true });
             const beforeCenterCm = Number.isFinite(Number(beforeStatus?.center)) ? Number(beforeStatus.center) : null;
-            let afterCenterCm = null;
-            let esp32GrabStarted = false;
+            const zoneInfo = classifyDetectionZone(target, canvas, beforeCenterCm);
+            const dir = zoneInfo.aimDir;
+            const initialZone = options.zone ?? (zoneInfo.zone === 'shovel' ? 'shovel' : 'front');
+            lastTargetMeta = { ...target, dir, bin, zone: initialZone };
 
-            if (!isMixedContentControl) {
-                setText('armGrabStatus', `Contacting ESP32 (aim=${dir.toUpperCase()}, bin=${bin.toUpperCase()})...`);
-                try {
-                    const response = await fetch(`${robotControlBase}/grab?dir=${encodeURIComponent(dir)}&bin=${encodeURIComponent(bin)}`, {
-                        method: 'GET',
-                        mode: 'cors',
-                        cache: 'no-store',
-                        signal: globalThis.AbortSignal?.timeout?.(1500),
-                    });
-                    const text = (await response.text()).trim();
-                    if (text.includes('BUSY_OR_COOLDOWN')) {
-                        setText('armGrabStatus', 'Robot ESP32 is busy or cooling down — try again in a moment.');
-                        return;
-                    }
-                    esp32GrabStarted = text.includes('GRAB_STARTED');
-                    if (esp32GrabStarted) {
-                        setText('armGrabStatus', `Arm grabbing (${bin.toUpperCase()} bin) — waiting for arm to return home...`);
-                        const deadline = Date.now() + 15000;
-                        while (Date.now() < deadline && runToken === generation) {
-                            await sleep(500);
-                            const currentStatus = await readEsp32Status();
-                            if (!currentStatus || currentStatus.state !== 'GRABBING') {
-                                break;
-                            }
-                        }
-                        await sleep(800);
-                        const afterStatus = await readEsp32Status();
-                        afterCenterCm = Number.isFinite(Number(afterStatus?.center)) ? Number(afterStatus.center) : null;
-                    }
-                } catch {
-                    esp32GrabStarted = false;
-                }
+            if (beforeStatus?.ok) {
+                await sendEsp32Cmd('S');
             }
 
+            setText('armGrabStatus', `Contacting ESP32 (zone=${initialZone.toUpperCase()}, aim=${dir.toUpperCase()}, bin=${bin.toUpperCase()})...`);
+            const grabResult = await executeEsp32Grab({ dir, bin, zone: initialZone, runToken });
+
+            if (grabResult.busy) {
+                setText('armGrabStatus', 'Robot ESP32 is busy or cooling down — try again in a moment.');
+                return;
+            }
+
+            const esp32GrabStarted = grabResult.started;
+            let afterCenterCm = grabResult.afterCenterCm;
             const canCheckLiveCamera = runToken === generation && mode === 'live' && source && source !== 'uploaded_image';
 
             if (!esp32GrabStarted) {
@@ -214,7 +326,7 @@ export function setupCamera(dashboard) {
                     if (runToken !== generation || mode !== 'live') {
                         return;
                     }
-                    setText('armGrabStatus', `Software verify (${bin.toUpperCase()} bin): remove/move object now — checking camera in ${seconds}s...`);
+                    setText('armGrabStatus', `Software verify (${bin.toUpperCase()} ${bin === 'plastic' ? 'LEFT' : 'RIGHT'}): remove/move object now — checking camera in ${seconds}s...`);
                     await sleep(1000);
                 }
             }
@@ -227,64 +339,100 @@ export function setupCamera(dashboard) {
             }
 
             setText('armGrabStatus', 'Verifying pickup from live camera (2 frames)...');
-            const afterFrames = [];
-            for (let attempt = 0; attempt < 2; attempt++) {
-                if (runToken !== generation || mode !== 'live') {
-                    return;
-                }
-                if (attempt > 0) {
-                    await sleep(450);
-                }
-                const afterCanvas = await captureFrame();
-                if (!afterCanvas || runToken !== generation || mode !== 'live') {
-                    continue;
-                }
-                const result = await vision.detect(afterCanvas);
-                if (runToken !== generation || mode !== 'live') {
-                    return;
-                }
-                const rawDetections = normalizeDetections(result, afterCanvas);
-                const filtered = rawDetections.filter((item) => item.score >= threshold());
-                afterFrames.push(filtered);
-                lastFrame = {
-                    canvas: afterCanvas,
-                    rawDetections,
-                    detections: filtered,
-                    inferenceMs: result.inferenceMs,
-                    engine: result.engine ?? null,
-                    engineMode: result.engineMode ?? null,
-                    saved: false,
-                    source,
-                    modelId,
-                };
-                if (source === 'esp32_camera' && streamPreviewState !== 'live') {
-                    showFrame(afterCanvas);
-                }
-                selectedIndex = 0;
-                updateResult();
-            }
-
+            const afterFrames = await collectVerificationFrames(runToken);
             if (!afterFrames.length) {
                 setText('armGrabStatus', 'Could not capture verification frame — tap Record Success or Record Failed.');
                 return;
             }
 
-            const evaluation = evaluatePickupOutcome({
+            let evaluation = evaluatePickupOutcome({
                 targetDetection: target,
                 afterFrames,
                 beforeCenterCm,
                 afterCenterCm,
             });
+            let recoveryNote = '';
 
-            await recordPickupOutcome({
+            // Shovel Scoop Recovery: if Attempt 1 failed and ESP32 is online, nudge forward slightly
+            // so the missed object enters the front shovel, re-detect it, and retry once with zone=shovel.
+            if (evaluation.outcome === 'failed'
+                && esp32GrabStarted
+                && (options.allowShovelRecovery !== false)
+                && shouldShovelNudge(beforeCenterCm, 0)) {
+                setText('armGrabStatus', 'Missed grab — nudging onto front shovel & re-scanning...');
+                await pulseEsp32Drive('F', 280);
+                await sleep(500);
+
+                const rescan = await captureFreshDetectionFrame(runToken);
+                if (rescan?.detections?.length) {
+                    const retryDet = rescan.detections[0];
+                    const retryTarget = {
+                        label: retryDet.label,
+                        score: retryDet.score,
+                        bbox: retryDet.bbox ? { ...retryDet.bbox } : null,
+                    };
+                    const retryDir = getAimDirection(retryTarget, rescan.canvas);
+                    const retryBin = material?.value ? bin : getTargetBin(retryTarget);
+
+                    setText('armGrabStatus', `Shovel re-detected ${retryTarget.label} — retrying grab from scoop...`);
+                    const retryGrab = await executeEsp32Grab({
+                        dir: retryDir,
+                        bin: retryBin,
+                        zone: 'shovel',
+                        runToken,
+                    });
+
+                    if (retryGrab.started && runToken === generation && mode === 'live') {
+                        const retryFrames = await collectVerificationFrames(runToken);
+                        if (retryFrames.length) {
+                            const retryEval = evaluatePickupOutcome({
+                                targetDetection: retryTarget,
+                                afterFrames: retryFrames,
+                                beforeCenterCm,
+                                afterCenterCm: retryGrab.afterCenterCm,
+                            });
+                            target = retryTarget;
+                            bin = retryBin;
+                            evaluation = retryEval;
+                            recoveryNote = retryEval.outcome === 'success'
+                                ? ' Recovered via front shovel re-detection.'
+                                : ' Still uncollected after front shovel retry.';
+                        }
+                    }
+                } else {
+                    recoveryNote = ' Front shovel nudge ran; item left camera view before retry.';
+                }
+            }
+
+            const savedResult = await recordPickupOutcome({
                 outcome: evaluation.outcome,
                 bin,
                 label: target.label,
                 confidence: Number((target.score * 100).toFixed(2)),
                 method: evaluation.method,
-                remarks: evaluation.reason,
+                remarks: `${evaluation.reason}${recoveryNote}`,
             });
             lastAutoGrabAt = Date.now();
+
+            const binSafety = evaluateBinFullSafety(savedResult?.data);
+            if (binSafety.full) {
+                binFullHalted = true;
+                if (esp32GrabStarted) {
+                    await sendEsp32Cmd('S');
+                }
+                setText('armGrabStatus', `Bin FULL (${binSafety.bins.join(' & ')}) — Autonomous patrol stopped. Empty / Reset Bins to continue.`);
+            } else if (options.resumeAutoAfter && esp32GrabStarted && runToken === generation && get('autoGrabToggle')?.checked && get('autonomousApproachToggle')?.checked) {
+                if (evaluation.outcome === 'failed') {
+                    setText('armGrabStatus', 'Pickup failed after shovel retry — bypassing obstacle & resuming AUTO patrol...');
+                    await pulseEsp32Drive('B', 280);
+                    await pulseEsp32Drive('L', 350);
+                } else {
+                    await sleep(450);
+                }
+                if (runToken === generation && get('autoGrabToggle')?.checked) {
+                    await sendEsp32Cmd('A');
+                }
+            }
         } catch (error) {
             setText('armGrabStatus', error.message || 'Pickup verification failed.');
         } finally {
@@ -477,12 +625,15 @@ export function setupCamera(dashboard) {
             engineStatus('Engine: Idle', 'secondary');
         }
         if (detection && lastFrame?.canvas) {
-            const aim = getAimDirection(detection, lastFrame.canvas);
+            const decision = classifyDetectionZone(detection, lastFrame.canvas);
             const bin = getTargetBin(detection);
-            const aimDeg = aim === 'left' ? 115 : (aim === 'right' ? 65 : 90);
-            const binDeg = bin === 'plastic' ? 115 : 65;
-            setText('cameraAimDirection', `${aim.toUpperCase()} (${aimDeg}°)`);
-            setText('cameraTargetBin', `REAR ${bin.toUpperCase()} (${binDeg}°)`);
+            const aimDeg = decision.aimDir === 'left' ? 135 : (decision.aimDir === 'right' ? 85 : (dashboard.armPoses?.front?.[0] ?? 110));
+            const defaultPlasticDeg = dashboard.armPoses?.plastic?.[0] ?? 135;
+            const defaultGeneralDeg = dashboard.armPoses?.general?.[0] ?? 85;
+            const binDeg = bin === 'plastic' ? defaultPlasticDeg : defaultGeneralDeg;
+            const zoneTag = decision.action === 'grab' ? decision.zone.toUpperCase() : 'APPROACH';
+            setText('cameraAimDirection', `${decision.aimDir.toUpperCase()} (${aimDeg}°) · ${zoneTag}`);
+            setText('cameraTargetBin', `${bin === 'plastic' ? 'LEFT' : 'RIGHT'} · ${bin.toUpperCase()} (${binDeg}°)`);
         } else {
             setText('cameraAimDirection', '--');
             setText('cameraTargetBin', '--');
@@ -669,14 +820,55 @@ export function setupCamera(dashboard) {
                     drawOverlay();
                 }
                 if (lastFrame.detections.length) {
-                    consecutiveDetections++;
-                    if (get('autoGrabToggle')?.checked && !verifyingPickup && consecutiveDetections >= 2 && (Date.now() - lastAutoGrabAt > 6500)) {
-                        lastAutoGrabAt = Date.now();
-                        consecutiveDetections = 0;
-                        await triggerRobotGrab(selectedDetection(), frame);
+                    noDetectionFrames = 0;
+                    if (get('autoGrabToggle')?.checked && !verifyingPickup && !binFullHalted) {
+                        const topDetection = selectedDetection();
+                        const steerEnabled = Boolean(get('autonomousApproachToggle')?.checked);
+                        const espStatus = steerEnabled ? await readEsp32Status() : null;
+                        const espOnline = Boolean(espStatus?.ok);
+
+                        if (espOnline && steerEnabled) {
+                            const decision = classifyDetectionZone(topDetection, frame, Number(espStatus.center));
+                            if (decision.action === 'approach') {
+                                consecutiveDetections = 0;
+                                approachActive = true;
+                                setText('armGrabStatus', `Approaching ${topDetection.label} (${decision.steerCmd}) -> guiding into front shovel...`);
+                                await pulseEsp32Drive(decision.steerCmd, decision.steerCmd === 'F' ? 300 : 240);
+                            } else {
+                                consecutiveDetections++;
+                                if (consecutiveDetections >= 2 && (Date.now() - lastAutoGrabAt > 4000)) {
+                                    lastAutoGrabAt = Date.now();
+                                    consecutiveDetections = 0;
+                                    approachActive = false;
+                                    await sendEsp32Cmd('S');
+                                    await triggerRobotGrab(topDetection, frame, {
+                                        zone: decision.zone,
+                                        allowShovelRecovery: true,
+                                        resumeAutoAfter: true,
+                                    });
+                                }
+                            }
+                        } else {
+                            consecutiveDetections++;
+                            if (consecutiveDetections >= 2 && (Date.now() - lastAutoGrabAt > 6500)) {
+                                lastAutoGrabAt = Date.now();
+                                consecutiveDetections = 0;
+                                await triggerRobotGrab(topDetection, frame);
+                            }
+                        }
+                    } else {
+                        consecutiveDetections++;
                     }
                 } else {
                     consecutiveDetections = 0;
+                    noDetectionFrames++;
+                    const steerEnabled = Boolean(get('autonomousApproachToggle')?.checked);
+                    if (get('autoGrabToggle')?.checked && steerEnabled && approachActive && !verifyingPickup && !binFullHalted && noDetectionFrames >= 3) {
+                        approachActive = false;
+                        noDetectionFrames = 0;
+                        await sendEsp32Cmd('A');
+                        setText('armGrabStatus', 'Target cleared — resumed Autonomous Patrol (AUTO).');
+                    }
                 }
                 message(lastFrame.detections.length ? `${lastFrame.detections.length} object(s) detected.` : 'No objects above the confidence threshold.');
             }
@@ -692,7 +884,8 @@ export function setupCamera(dashboard) {
             return;
         }
         if (mode === 'live' && token === generation) {
-            timer = setTimeout(() => tick(token), source === 'esp32_camera' ? 1000 : 650);
+            const espDelay = get('autoGrabToggle')?.checked ? 500 : 1000;
+            timer = setTimeout(() => tick(token), source === 'esp32_camera' ? espDelay : 650);
         }
     }
 
@@ -700,6 +893,10 @@ export function setupCamera(dashboard) {
         generation++;
         clearTimeout(timer);
         fetching?.abort();
+        if (approachActive) {
+            approachActive = false;
+            sendEsp32Cmd('S');
+        }
         mode = 'paused';
         const previewContinues = keepLivePreview && source === 'esp32_camera' && streamPreviewState === 'live';
         if (!previewContinues) {
@@ -761,6 +958,10 @@ export function setupCamera(dashboard) {
         generation++;
         clearTimeout(timer);
         fetching?.abort();
+        if (approachActive) {
+            approachActive = false;
+            sendEsp32Cmd('S');
+        }
         stopStreamPreview();
         const previousStream = stream;
         stream = null;
@@ -1032,6 +1233,19 @@ export function setupCamera(dashboard) {
     modelSelect?.addEventListener('change', changeModel);
     get('saveCameraDetectionButton')?.addEventListener('click', save);
     get('grabDetectedWasteButton')?.addEventListener('click', () => triggerRobotGrab());
+    get('autoGrabToggle')?.addEventListener('change', (event) => {
+        if (event.target.checked) {
+            binFullHalted = false;
+        } else if (approachActive) {
+            approachActive = false;
+            sendEsp32Cmd('S');
+        }
+    });
+    window.addEventListener('robot:pickup-recorded', ({ detail }) => {
+        if (detail && !evaluateBinFullSafety(detail).full) {
+            binFullHalted = false;
+        }
+    });
     get('recordPickupSuccessButton')?.addEventListener('click', () => recordManualPickup('success'));
     get('recordPickupFailedButton')?.addEventListener('click', () => recordManualPickup('failed'));
     material.addEventListener('change', () => {

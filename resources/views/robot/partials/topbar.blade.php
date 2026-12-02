@@ -5,6 +5,7 @@
         'camera' => 'scan-line',
         'camera-settings' => 'settings-2',
         'dataset-capture' => 'camera',
+        'dataset-labeler' => 'scan-line',
         'commands' => 'command',
         'logs' => 'clipboard-list',
     ];
@@ -18,7 +19,7 @@
     <nav class="flex flex-col gap-1 px-3 py-5" aria-label="Dashboard pages">
         <p class="px-3 pb-2 text-[11px] font-semibold tracking-wider text-zinc-400 uppercase">Workspace</p>
         @foreach ($dashboardPages as $pageKey => $page)
-            @continue(in_array($pageKey, ['camera', 'commands'], true))
+            @continue(in_array($pageKey, ['camera', 'commands', 'dataset-labeler'], true))
             <a href="{{ route($page['route'], ['robot_id' => $robotId]) }}" class="nav-link {{ $activePage === $pageKey ? 'is-active' : '' }}" @if ($activePage === $pageKey) aria-current="page" @endif>
                 <img src="{{ asset('icons/'.($navigationIcons[$pageKey] ?? 'activity').'.svg') }}" class="size-4 shrink-0 opacity-75" alt="" aria-hidden="true">
                 <span>{{ $page['label'] }}</span>
@@ -49,7 +50,7 @@
                     <span>RobotSys</span>
                 </a>
                 @foreach ($dashboardPages as $pageKey => $page)
-                    @continue(in_array($pageKey, ['camera', 'commands'], true))
+                    @continue(in_array($pageKey, ['camera', 'commands', 'dataset-labeler'], true))
                     <a href="{{ route($page['route'], ['robot_id' => $robotId]) }}" class="nav-link {{ $activePage === $pageKey ? 'is-active' : '' }}" @if ($activePage === $pageKey) aria-current="page" @endif>
                         <img src="{{ asset('icons/'.($navigationIcons[$pageKey] ?? 'activity').'.svg') }}" class="size-4 shrink-0" alt="" aria-hidden="true">
                         <span>{{ $page['label'] }}</span>

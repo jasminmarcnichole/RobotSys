@@ -48,6 +48,8 @@ class RobotDashboardTest extends TestCase
             ->assertSee('Running')
             ->assertSee('Plastic Bottle')
             ->assertSee('Performance Evaluation')
+            ->assertSee('Server Ready')
+            ->assertDontSee('Telemetry stale')
             ->assertSee('Object confidence')
             ->assertSee('Reference load')
             ->assertSee('Measured accuracy')

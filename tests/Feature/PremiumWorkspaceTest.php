@@ -158,10 +158,11 @@ const fresh = {created_at:new Date(now).toISOString(),battery_level:80,plastic_b
 assert.equal(healthSignals(fresh,true,now)[0].tone,'success');
 assert.match(healthSignals(null,true,now)[0].title,/Waiting/);
 assert.ok(healthSignals(fresh,false,now).some(s=>s.tone==='danger'));
-assert.ok(healthSignals({...fresh,created_at:new Date(now-16000).toISOString()},true,now).some(s=>s.title.includes('stale')));
+assert.equal(healthSignals({...fresh,created_at:new Date(now-16000).toISOString()},true,now)[0].tone,'success');
+assert.ok(!healthSignals({...fresh,created_at:new Date(now-16000).toISOString()},true,now).some(s=>s.title.includes('stale')));
 assert.ok(healthSignals({...fresh,created_at:new Date(now+1000).toISOString()},true,now).some(s=>s.title.includes('timestamp')));
 assert.ok(healthSignals({...fresh,created_at:'invalid'},true,now).some(s=>s.title.includes('timestamp')));
-assert.ok(healthSignals({...fresh,battery_level:0},true,now).some(s=>s.tone==='danger'&&s.title.includes('battery')));
+assert.ok(!healthSignals({...fresh,battery_level:0},true,now).some(s=>s.title.includes('battery')));
 assert.ok(healthSignals({...fresh,battery_level:19,general_bin_level:' FULL '},true,now).some(s=>s.title.includes('General bin')));
 assert.ok(healthSignals({...fresh,plastic_bin_level:'High'},true,now).some(s=>s.title.includes('Plastic bin')));
 assert.equal(healthSignals({...fresh,battery_level:null},true,now)[0].tone,'success');

@@ -125,11 +125,9 @@ class DatasetCaptureController extends Controller
 
         File::delete($jpgPath);
 
-        if ($validated['category'] === 'background') {
-            $txtPath = preg_replace('/\.jpg$/', '.txt', $jpgPath);
-            if (is_string($txtPath) && File::isFile($txtPath)) {
-                File::delete($txtPath);
-            }
+        $txtPath = preg_replace('/\.jpg$/', '.txt', $jpgPath);
+        if (is_string($txtPath) && File::isFile($txtPath)) {
+            File::delete($txtPath);
         }
 
         $counts = $this->categoryCounts();

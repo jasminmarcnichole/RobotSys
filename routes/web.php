@@ -4,6 +4,7 @@ use App\Http\Controllers\Auth\AdminAuthenticatedSessionController;
 use App\Http\Controllers\CameraDetectionController;
 use App\Http\Controllers\CameraSettingController;
 use App\Http\Controllers\DatasetCaptureController;
+use App\Http\Controllers\DatasetLabelController;
 use App\Http\Controllers\OnboardVisionController;
 use App\Http\Controllers\PickupOutcomeController;
 use App\Http\Controllers\RobotCommandController;
@@ -59,6 +60,10 @@ Route::middleware(['auth', 'can:access-admin'])
                 Route::get('/dashboard/dataset-capture', 'index')
                     ->defaults('page', 'dataset-capture')
                     ->name('robot.dashboard.dataset-capture');
+
+                Route::get('/dashboard/dataset-labeler', 'index')
+                    ->defaults('page', 'dataset-labeler')
+                    ->name('robot.dashboard.dataset-labeler');
 
                 Route::get('/dashboard/commands', 'index')
                     ->defaults('page', 'commands')
@@ -117,6 +122,20 @@ Route::middleware(['auth', 'can:access-admin'])
             Route::delete('/camera/dataset-capture', [DatasetCaptureController::class, 'destroy'])
                 ->middleware('throttle:60,1,robot-dataset-capture-delete')
                 ->name('dashboard.camera.dataset-capture.destroy');
+
+            Route::get('/camera/dataset-labels', [DatasetLabelController::class, 'index'])
+                ->name('dashboard.camera.dataset-labels.index');
+
+            Route::get('/camera/dataset-labels/image/{category}/{filename}', [DatasetLabelController::class, 'image'])
+                ->name('dashboard.camera.dataset-labels.image');
+
+            Route::post('/camera/dataset-labels', [DatasetLabelController::class, 'store'])
+                ->middleware('throttle:180,1,robot-dataset-labels-save')
+                ->name('dashboard.camera.dataset-labels.store');
+
+            Route::post('/camera/dataset-labels/suggest', [DatasetLabelController::class, 'suggest'])
+                ->middleware('throttle:120,1,robot-dataset-labels-suggest')
+                ->name('dashboard.camera.dataset-labels.suggest');
 
             Route::get('/robot/latest', [RobotLogController::class, 'latest'])
                 ->name('dashboard.robot.latest');

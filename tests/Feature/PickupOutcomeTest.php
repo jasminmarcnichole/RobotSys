@@ -95,6 +95,8 @@ class PickupOutcomeTest extends TestCase
             ->get(route('robot.dashboard', ['robot_id' => 'ROBOT-001']))
             ->assertOk()
             ->assertSee('67')
+            ->assertSee('76')
+            ->assertSee('plastic_bottle')
             ->assertSee('3 pickup attempts')
             ->assertSee('2 / 20-item reference');
 
@@ -225,5 +227,88 @@ JS;
         $process->setInput($code)->setTimeout(30)->run();
 
         $this->assertTrue($process->isSuccessful(), $process->getErrorOutput().$process->getOutput());
+    }
+
+    public function test_autonomous_decision_and_shovel_recovery_module_cases(): void
+    {
+        $node = (new ExecutableFinder)->find('node');
+        $this->assertNotNull($node);
+
+        $code = <<<'JS'
+import assert from 'node:assert/strict';
+import { pathToFileURL } from 'node:url';
+const { classifyDetectionZone, shouldShovelNudge, evaluateBinFullSafety } = await import(pathToFileURL(process.argv[2]));
+
+const frame = { width: 800, height: 600 };
+
+// 1. Far bottle centered -> steer F (approach)
+let res = classifyDetectionZone({ bbox: { x: 350, y: 120, width: 80, height: 100 } }, frame, 95);
+assert.equal(res.action, 'approach');
+assert.equal(res.steerCmd, 'F');
+assert.equal(res.aimDir, 'center');
+
+// 2. Far bottle on left -> steer L to center toward front shovel
+res = classifyDetectionZone({ bbox: { x: 80, y: 150, width: 80, height: 100 } }, frame, 95);
+assert.equal(res.action, 'approach');
+assert.equal(res.steerCmd, 'L');
+assert.equal(res.aimDir, 'left');
+
+// 3. Far bottle on right -> steer R
+res = classifyDetectionZone({ bbox: { x: 640, y: 150, width: 80, height: 100 } }, frame, 95);
+assert.equal(res.action, 'approach');
+assert.equal(res.steerCmd, 'R');
+assert.equal(res.aimDir, 'right');
+
+// 4. Flat wrapper/paper entered lower floor grab zone (bottom >= 68%, ultrasonic missed) -> grab_front
+res = classifyDetectionZone({ bbox: { x: 320, y: 310, width: 140, height: 130 } }, frame, 120);
+assert.equal(res.action, 'grab');
+assert.equal(res.zone, 'front');
+assert.equal(res.steerCmd, 'S');
+
+// 5. Bottle settled inside front shovel zone (bottom >= 84%) -> grab_shovel
+res = classifyDetectionZone({ bbox: { x: 330, y: 400, width: 120, height: 120 } }, frame, 16);
+assert.equal(res.action, 'grab');
+assert.equal(res.zone, 'shovel');
+
+// 6. Shovel nudge allowed only once and blocked against ultra-close wall (<8 cm)
+assert.equal(shouldShovelNudge(22, 0), true);
+assert.equal(shouldShovelNudge(null, 0), true);
+assert.equal(shouldShovelNudge(6.5, 0), false);
+assert.equal(shouldShovelNudge(22, 1), false);
+
+// 7. Full bin safety stops patrol
+assert.equal(evaluateBinFullSafety({ plastic_bin_level: 'Low', general_bin_level: 'Medium' }).full, false);
+assert.deepEqual(evaluateBinFullSafety({ plastic_bin_level: 'Full', general_bin_level: 'Low' }), { full: true, bins: ['plastic'] });
+assert.deepEqual(evaluateBinFullSafety({ plastic_bin_level: 'Low', general_waste_count: 10 }), { full: true, bins: ['general'] });
+
+console.log('Autonomous decision module verified');
+JS;
+
+        $process = new Process([$node, '--input-type=module', '-', resource_path('js/autonomous-decision.js')], base_path());
+        $process->setInput($code)->setTimeout(30)->run();
+
+        $this->assertTrue($process->isSuccessful(), $process->getErrorOutput().$process->getOutput());
+    }
+
+    public function test_commands_page_exposes_divided_basket_and_shovel_arm_calibration(): void
+    {
+        $admin = User::factory()->admin()->create();
+
+        $this->actingAs($admin)
+            ->get(route('robot.dashboard.commands'))
+            ->assertOk()
+            ->assertSee('Test Plastic Drop (Left)')
+            ->assertSee('Test General Drop (Right)')
+            ->assertSee('Test Shovel Scoop')
+            ->assertSee('Save Plastic Drop Left (All 6 Ch)')
+            ->assertSee('Save General Drop Right (All 6 Ch)')
+            ->assertSee('Save Shovel Scoop (All 6 Ch)');
+
+        $this->actingAs($admin)
+            ->get(route('robot.dashboard.control'))
+            ->assertOk()
+            ->assertSee('Autonomous Approach &amp; Shovel Recovery (ESP32)', false)
+            ->assertSee('Left = Plastic Waste')
+            ->assertSee('Right = General Waste');
     }
 }

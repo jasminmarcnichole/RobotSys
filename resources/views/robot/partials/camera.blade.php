@@ -142,6 +142,11 @@
                     <span>Auto-Grab &amp; Sort when trash detected</span>
                     <input type="checkbox" id="autoGrabToggle" @checked($cameraSetting->auto_grab_enabled ?? false) class="size-4 accent-emerald-700">
                 </label>
+                <label class="mt-2 flex cursor-pointer items-center justify-between gap-2 border-t border-emerald-200/60 pt-2 text-[11px] font-medium text-zinc-700">
+                    <span>Autonomous Approach &amp; Shovel Recovery (ESP32)</span>
+                    <input type="checkbox" id="autonomousApproachToggle" checked class="size-3.5 accent-emerald-700">
+                </label>
+                <p class="mt-1 text-[11px] text-zinc-500">Basket divider: Left = Plastic Waste · Right = General Waste. Missed grabs nudge onto the front shovel for re-detection.</p>
                 <button id="grabDetectedWasteButton" type="button" disabled class="button button-secondary mt-2.5 w-full">
                     <span>Grab &amp; Verify Pickup Now</span>
                 </button>

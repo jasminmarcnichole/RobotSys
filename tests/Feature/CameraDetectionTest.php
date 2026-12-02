@@ -377,6 +377,7 @@ import { createContext, SourceTextModule, SyntheticModule } from 'node:vm';
 const source = await readFile(`${process.argv[2]}/robot-camera.js`, 'utf8');
 const uiSource = await readFile(`${process.argv[2]}/robot-ui.js`, 'utf8');
 const pickupSource = await readFile(`${process.argv[2]}/pickup-verification.js`, 'utf8');
+const autonomousSource = await readFile(`${process.argv[2]}/autonomous-decision.js`, 'utf8');
 const flush = async () => { for (let index = 0; index < 30; index++) await Promise.resolve(); };
 async function harness(callbackSupport = true, cameraStream = null, protocol = 'http:') {
     let now = 0, sequence = 0;
@@ -438,8 +439,9 @@ async function harness(callbackSupport = true, cameraStream = null, protocol = '
     const visionModule = new SyntheticModule(['TensorFlowLiteVision'], function () { this.setExport('TensorFlowLiteVision', Vision); }, { context });
     const ui = new SourceTextModule(uiSource, { context });
     const pickup = new SourceTextModule(pickupSource, { context });
+    const autonomous = new SourceTextModule(autonomousSource, { context });
     const camera = new SourceTextModule(source, { context });
-    await camera.link((name) => name === './tflite-vision' ? visionModule : (name === './pickup-verification' ? pickup : ui));
+    await camera.link((name) => name === './tflite-vision' ? visionModule : (name === './pickup-verification' ? pickup : (name === './autonomous-decision' ? autonomous : ui)));
     await camera.evaluate();
     camera.namespace.setupCamera({ robotId: 'ROBOT-001', vision: { defaultModel: 'efficientdet_lite2', models: { efficientdet_lite2: { url: '/model', inputSize: 448 } } }, urls: { cameraSnapshot: '/snapshot', cameraStream, log: '/save' } });
     return {

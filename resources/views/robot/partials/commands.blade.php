@@ -45,8 +45,8 @@
             <div class="mt-3 grid grid-cols-2 gap-2.5">
                 <button type="button" data-direct-cmd="O" class="button button-secondary min-h-11 text-xs">Open Gripper (Ch 5)</button>
                 <button type="button" data-direct-cmd="C" class="button button-secondary min-h-11 text-xs">Close Gripper (Ch 5)</button>
-                <button type="button" data-direct-cmd="P" class="button button-secondary min-h-11 text-xs">Grab -&gt; Rear Plastic Bin</button>
-                <button type="button" data-direct-cmd="G" class="button button-secondary min-h-11 text-xs">Grab -&gt; Rear General Bin</button>
+                <button type="button" data-direct-cmd="P" class="button button-secondary min-h-11 text-xs">Grab -&gt; Plastic Bin (Left)</button>
+                <button type="button" data-direct-cmd="G" class="button button-secondary min-h-11 text-xs">Grab -&gt; General Bin (Right)</button>
             </div>
             <div class="mt-2.5 grid grid-cols-3 gap-2">
                 <button type="button" data-direct-cmd="[" class="button button-secondary min-h-9 text-xs" title="Shift Channel 0 Base Center +5 deg Left &amp; Save">Base Left (+5&deg;)</button>
@@ -84,8 +84,8 @@
     <section aria-labelledby="arm-calibration-heading" class="{{ $activePage === 'commands' ? 'workspace-panel' : 'mt-6 border-t border-zinc-200 pt-5' }} xl:col-span-2">
         <div class="flex flex-wrap items-center justify-between gap-2">
             <div>
-                <h3 id="arm-calibration-heading" class="text-sm font-semibold text-zinc-800">6-DOF Arm Settings &amp; Servo Angle Calibration (192.168.4.1)</h3>
-                <p class="mt-0.5 text-xs text-zinc-500">Move each servo live to test trash reach &amp; grip, then save the angles permanently to ESP32 flash.</p>
+                <h3 id="arm-calibration-heading" class="text-sm font-semibold text-zinc-800">6-DOF Arm Settings &amp; Divided Basket Calibration (192.168.4.1)</h3>
+                <p class="mt-0.5 text-xs text-zinc-500">Single divided rear basket: <strong>Left = Plastic Waste</strong>, <strong>Right = General Waste</strong>. Move sliders to calibrate Front Floor, Shovel Scoop, and both drop compartments permanently in ESP32 flash.</p>
             </div>
             <div class="flex flex-wrap items-center gap-2">
                 <label for="armServoSpeedSelect" class="text-xs font-medium text-zinc-600">Servo Speed:</label>
@@ -102,12 +102,12 @@
 
         @php
             $armChannels = [
-                ['ch' => 0, 'name' => 'Ch 0: Base Rotation', 'default' => 110, 'hint' => '0° Right <-> 180° Left'],
-                ['ch' => 1, 'name' => 'Ch 1: Shoulder', 'default' => 90, 'hint' => '45° Rear <-> 90° Up <-> 135° Front'],
+                ['ch' => 0, 'name' => 'Ch 0: Base Rotation', 'default' => 110, 'hint' => '0° Right (General Bin) <-> 180° Left (Plastic Bin)'],
+                ['ch' => 1, 'name' => 'Ch 1: Shoulder', 'default' => 90, 'hint' => '0° Rear <-> 90° Up <-> 180° Front'],
                 ['ch' => 2, 'name' => 'Ch 2: Elbow', 'default' => 90, 'hint' => '50° Rear <-> 90° Up <-> 125° Front'],
                 ['ch' => 3, 'name' => 'Ch 3: Wrist Pitch', 'default' => 90, 'hint' => '60° Rear <-> 90° Level <-> 115° Down'],
                 ['ch' => 4, 'name' => 'Ch 4: Wrist Roll', 'default' => 90, 'hint' => '0° <-> 180° Twist'],
-                ['ch' => 5, 'name' => 'Ch 5: Gripper', 'default' => 40, 'hint' => '40° Open <-> 130° Closed'],
+                ['ch' => 5, 'name' => 'Ch 5: Gripper', 'default' => 40, 'hint' => '40° Open <-> 180° Full Close'],
             ];
         @endphp
 
@@ -135,8 +135,10 @@
                 <p class="text-xs font-semibold text-zinc-800">Test / Preview Saved Poses (Moves Arm)</p>
                 <div class="mt-2 flex flex-wrap gap-2">
                     <button type="button" data-arm-preview="home" class="button button-secondary min-h-8 px-3 text-xs">Go Home Upright</button>
-                    <button type="button" data-arm-preview="front" class="button button-secondary min-h-8 px-3 text-xs">Test Front Reach</button>
-                    <button type="button" data-arm-preview="rear" class="button button-secondary min-h-8 px-3 text-xs">Test Rear Drop</button>
+                    <button type="button" data-arm-preview="front" class="button button-secondary min-h-8 px-3 text-xs">Test Front Floor</button>
+                    <button type="button" data-arm-preview="shovel" class="button button-secondary min-h-8 px-3 text-xs">Test Shovel Scoop</button>
+                    <button type="button" data-arm-preview="plastic" class="button button-secondary min-h-8 px-3 text-xs">Test Plastic Drop (Left)</button>
+                    <button type="button" data-arm-preview="general" class="button button-secondary min-h-8 px-3 text-xs">Test General Drop (Right)</button>
                     <button type="button" data-arm-preview="open" class="button button-secondary min-h-8 px-3 text-xs">Test Open</button>
                     <button type="button" data-arm-preview="closed" class="button button-secondary min-h-8 px-3 text-xs">Test Close</button>
                 </div>
@@ -145,8 +147,10 @@
                 <p class="text-xs font-semibold text-zinc-800">Save Current Slider Position As (Permanent in Flash)</p>
                 <div class="mt-2 flex flex-wrap gap-2">
                     <button type="button" data-arm-save="home" class="button button-primary min-h-8 px-3 text-xs">Save Home (All 6 Ch)</button>
-                    <button type="button" data-arm-save="front" class="button button-primary min-h-8 px-3 text-xs">Save Front Reach (All 6 Ch)</button>
-                    <button type="button" data-arm-save="rear" class="button button-primary min-h-8 px-3 text-xs">Save Rear Drop (All 6 Ch)</button>
+                    <button type="button" data-arm-save="front" class="button button-primary min-h-8 px-3 text-xs">Save Front Floor (All 6 Ch)</button>
+                    <button type="button" data-arm-save="shovel" class="button button-primary min-h-8 px-3 text-xs">Save Shovel Scoop (All 6 Ch)</button>
+                    <button type="button" data-arm-save="plastic" class="button button-primary min-h-8 px-3 text-xs">Save Plastic Drop Left (All 6 Ch)</button>
+                    <button type="button" data-arm-save="general" class="button button-primary min-h-8 px-3 text-xs">Save General Drop Right (All 6 Ch)</button>
                     <button type="button" data-arm-save="open" class="button button-secondary min-h-8 px-3 text-xs">Save Grip Open (Ch 5)</button>
                     <button type="button" data-arm-save="closed" class="button button-secondary min-h-8 px-3 text-xs">Save Grip Closed (Ch 5)</button>
                     <button type="button" id="resetArmCalibrationBtn" class="button button-danger min-h-8 px-3 text-xs">Reset Defaults</button>

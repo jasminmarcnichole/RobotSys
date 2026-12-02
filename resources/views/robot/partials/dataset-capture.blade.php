@@ -20,6 +20,10 @@
             <span id="datasetTotalBadge" class="status-badge bg-emerald-50 text-emerald-700 ring-emerald-200" role="status">0 photos saved</span>
         </div>
         <div class="flex flex-wrap items-center gap-2">
+            <a href="{{ route('robot.dashboard.dataset-labeler', ['robot_id' => $robotId]) }}" class="button button-primary">
+                <img src="{{ asset('icons/scan-line.svg') }}" class="size-4 invert" alt="" aria-hidden="true">
+                <span>Open Box Labeler</span>
+            </a>
             <button type="button" id="undoDatasetCaptureButton" disabled class="button button-secondary">
                 <img src="{{ asset('icons/refresh-cw.svg') }}" class="size-4" alt="" aria-hidden="true">
                 <span>Undo Last Shot</span>

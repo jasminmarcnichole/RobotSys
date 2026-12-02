@@ -4,5 +4,6 @@ import './robot-app';
 import './robot-dashboard';
 import './camera-settings';
 import './dataset-capture';
+import './dataset-labeler';
 import './robot-activity';
 import './workspace';

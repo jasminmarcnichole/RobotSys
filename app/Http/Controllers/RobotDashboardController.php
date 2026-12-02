@@ -42,7 +42,10 @@ class RobotDashboardController extends Controller
             ->where('robot_id', $robotId)
             ->whereIn('detection_source', ['laptop_camera', 'robot_camera'])
             ->latest()->orderByDesc('id')->take(8)->get();
-        $latestDetection = $cameraDetections->first();
+        $latestDetection = RobotLog::query()
+            ->where('robot_id', $robotId)
+            ->whereNotNull('detection_confidence')
+            ->latest()->orderByDesc('id')->first() ?? $cameraDetections->first();
         $cameraSetting = CameraSetting::forRobot($robotId);
         $workspaceInsights = $activePage === 'overview' ? $this->insights->snapshot($robotId) : null;
 
@@ -79,6 +82,11 @@ class RobotDashboardController extends Controller
                 'label' => 'Dataset Capture',
                 'route' => 'robot.dashboard.dataset-capture',
                 'description' => 'Capture YOLO26n training photos remotely from your phone',
+            ],
+            'dataset-labeler' => [
+                'label' => 'Box Labeler',
+                'route' => 'robot.dashboard.dataset-labeler',
+                'description' => 'Draw and edit YOLO26n bounding boxes on captured waste photos',
             ],
             'commands' => [
                 'label' => 'Commands',

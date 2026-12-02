@@ -2,7 +2,7 @@
 cd /d "%~dp0.."
 
 echo Starting RobotSys YOLO26n inference server on http://127.0.0.1:8765 ...
-start "RobotSys YOLO26n Server" cmd /k ".\storage\app\private\waste-training\yolo-windows-env\Scripts\python.exe resources\ml\trash_detection.py serve --weights storage\app\private\waste-training\yolo-experiment-20261110\run-calibrated\weights\best.pt --host 127.0.0.1 --port 8765 --imgsz 416"
+start "RobotSys YOLO26n Server" cmd /k ".\storage\app\private\waste-training\yolo-windows-env\Scripts\python.exe resources\ml\trash_detection.py serve --weights storage\app\private\waste-training\yolo-esp32-finetune-20261130\run-esp32-v1\weights\best.pt --host 127.0.0.1 --port 8765 --imgsz 416"
 
 echo.
 echo Starting RobotSys Laravel server on http://0.0.0.0:8000 ...
