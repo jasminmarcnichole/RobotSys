@@ -1263,24 +1263,24 @@ export function setupCamera(dashboard) {
         filterDetections();
     });
 
-    const espCamBaseUrl = (() => {
+    const getEspCamBaseUrl = () => {
         try {
             if (dashboard.urls?.cameraStream) {
                 const parsed = new URL(dashboard.urls.cameraStream);
-                return `${parsed.protocol}//${parsed.hostname}`;
+                return parsed.origin;
             }
         } catch {
             // Fall back to default static ESP32-CAM address
         }
         return 'http://192.168.4.2';
-    })();
+    };
 
     const sendEspCamSetting = async (variable, value, silent = false) => {
         if (!silent) {
             setText('espCamControlStatus', `Applying ${variable}...`);
         }
         try {
-            const res = await fetch(`${espCamBaseUrl}/control?var=${encodeURIComponent(variable)}&val=${encodeURIComponent(value)}`, {
+            const res = await fetch(`${getEspCamBaseUrl()}/control?var=${encodeURIComponent(variable)}&val=${encodeURIComponent(value)}`, {
                 method: 'GET',
                 mode: 'cors',
                 cache: 'no-store',
@@ -1303,7 +1303,7 @@ export function setupCamera(dashboard) {
 
     const applySavedEspCamSettings = async () => {
         const saved = dashboard.cameraSettings;
-        if (!saved || (window.location?.protocol === 'https:' && espCamBaseUrl.startsWith('http://'))) {
+        if (!saved || !saved.saved || (window.location?.protocol === 'https:' && getEspCamBaseUrl().startsWith('http://'))) {
             return;
         }
         const pairs = [

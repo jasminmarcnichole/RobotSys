@@ -1,9 +1,12 @@
 package com.robotsys.controller;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.SharedPreferences;
 import android.content.pm.ActivityInfo;
 import android.content.res.Configuration;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
@@ -26,24 +29,28 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
-import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.BufferedReader;
+import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 public class MainActivity extends Activity {
     private static final String PREFS_NAME = "robotsys_native_prefs";
     private static final String KEY_BASE_URL = "base_url";
     private static final String KEY_DIRECT_URL = "direct_url";
+    private static final String KEY_CAMERA_URL = "camera_url";
     private static final String KEY_TOKEN = "sanctum_token";
     private static final String KEY_USER_NAME = "user_name";
     private static final String KEY_USER_EMAIL = "user_email";
@@ -51,10 +58,14 @@ public class MainActivity extends Activity {
     private static final String KEY_ROBOT_ID = "robot_id";
 
     private static final String DEFAULT_DIRECT_URL = "http://192.168.4.1";
+    private static final String DEFAULT_CAMERA_URL = "http://192.168.4.2";
     private static final long POLL_INTERVAL_MS = 5000L;
+    private static final long CAMERA_FRAME_DELAY_MS = 250L;
+    private static final int MAX_CAMERA_BYTES = 4 * 1024 * 1024;
 
     private final ExecutorService executor = Executors.newCachedThreadPool();
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private final AtomicBoolean cameraFetchInFlight = new AtomicBoolean(false);
     private SharedPreferences prefs;
 
     private LinearLayout topHeaderBar;
@@ -76,41 +87,66 @@ public class MainActivity extends Activity {
 
     private LinearLayout mainShell;
     private View tabControllerView;
-    private View tabHistoryView;
+    private View tabCameraView;
     private View tabSettingsView;
     private Button navControllerBtn;
-    private Button navHistoryBtn;
+    private Button navCameraBtn;
     private Button navSettingsBtn;
     private LinearLayout bottomNavBar;
 
     // Controller deck responsive containers
+    private LinearLayout controllerScrollContent;
+    private LinearLayout hudCard;
+    private LinearLayout hudMetricsRow;
     private LinearLayout controllerDecksContainer;
     private LinearLayout wheelDeckCard;
     private LinearLayout armDeckCard;
+    private LinearLayout modeTrackView;
+    private LinearLayout dpadContainerBox;
+    private LinearLayout dpadRowMid;
+    private LinearLayout dpadRowBottom;
     private Button modeAutoBtn;
     private Button modeManualBtn;
+    private final List<Button> dpadButtons = new ArrayList<>();
+    private final List<LinearLayout> armRows = new ArrayList<>();
+    private final List<Button> armActionButtons = new ArrayList<>();
     private boolean isAutoMode = false;
 
+    // Telemetry HUD (synced with web: Pickup Success + Reference Load + Bin Levels + Reset Bins)
     private TextView telemetryRobotText;
     private TextView telemetryStatusPill;
-    private TextView telemetryBatteryText;
-    private View batteryBarFill;
+    private TextView telemetrySuccessText;
+    private View successBarFill;
+    private TextView telemetryLoadChip;
     private TextView telemetryPlasticBinText;
     private TextView telemetryGeneralBinText;
     private TextView telemetryUpdatedText;
     private TextView directStatusText;
 
-    private LinearLayout historyCardsContainer;
-    private Button historyLoadMoreBtn;
-    private int currentHistoryPage = 1;
-    private int lastHistoryPage = 1;
+    // Live Robot Camera tab views
+    private LinearLayout cameraSplitContainer;
+    private LinearLayout cameraViewportCard;
+    private LinearLayout cameraControlCard;
+    private FrameLayout cameraFrameContainer;
+    private ImageView cameraPreviewImage;
+    private TextView cameraPlaceholderText;
+    private TextView cameraLivePill;
+    private TextView cameraMetaText;
+    private Button cameraToggleBtn;
+    private Button cameraSnapBtn;
+    private TextView cameraActionStatusText;
+    private volatile boolean cameraLiveEnabled = false;
+    private long lastCameraFrameTimestamp = 0L;
 
+    // Settings views
     private TextView accountNameText;
     private TextView accountEmailText;
     private EditText settingsApiUrlInput;
     private EditText settingsDirectUrlInput;
+    private EditText settingsCameraUrlInput;
     private EditText settingsRobotIdInput;
     private TextView directTestResultText;
+    private TextView cameraTestResultText;
 
     private int activeTabIndex = 0;
 
@@ -120,6 +156,15 @@ public class MainActivity extends Activity {
             if (isAuthenticated()) {
                 fetchStatus(false);
                 mainHandler.postDelayed(this, POLL_INTERVAL_MS);
+            }
+        }
+    };
+
+    private final Runnable cameraLoopRunnable = new Runnable() {
+        @Override
+        public void run() {
+            if (isAuthenticated() && activeTabIndex == 1 && cameraLiveEnabled) {
+                fetchCameraFrame(true);
             }
         }
     };
@@ -178,7 +223,7 @@ public class MainActivity extends Activity {
 
     private void applyOrientationLayout(boolean landscape) {
         if (topHeaderBar != null) {
-            topHeaderBar.setPadding(dp(14), dp(landscape ? 6 : 12), dp(14), dp(landscape ? 6 : 12));
+            topHeaderBar.setPadding(dp(14), dp(landscape ? 5 : 12), dp(14), dp(landscape ? 5 : 12));
         }
         if (headerRotateBtn != null) {
             headerRotateBtn.setText(landscape ? "Portrait" : "Landscape");
@@ -187,10 +232,38 @@ public class MainActivity extends Activity {
             telemetryUpdatedText.setVisibility(landscape ? View.GONE : View.VISIBLE);
         }
         if (bottomNavBar != null) {
-            bottomNavBar.setPadding(dp(12), dp(landscape ? 4 : 8), dp(12), dp(landscape ? 5 : 10));
+            bottomNavBar.setPadding(dp(12), dp(landscape ? 4 : 8), dp(12), dp(landscape ? 4 : 10));
+        }
+        int navH = dp(landscape ? 32 : 40);
+        for (Button navBtn : new Button[]{navControllerBtn, navCameraBtn, navSettingsBtn}) {
+            if (navBtn != null && navBtn.getLayoutParams() instanceof LinearLayout.LayoutParams) {
+                LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) navBtn.getLayoutParams();
+                lp.height = navH;
+                navBtn.setLayoutParams(lp);
+            }
+        }
+        if (controllerScrollContent != null) {
+            controllerScrollContent.setPadding(dp(12), dp(landscape ? 6 : 10), dp(12), dp(landscape ? 6 : 14));
+        }
+        if (hudCard != null) {
+            hudCard.setPadding(dp(12), dp(landscape ? 7 : 10), dp(12), dp(landscape ? 7 : 10));
+        }
+        if (hudMetricsRow != null && hudMetricsRow.getLayoutParams() instanceof LinearLayout.LayoutParams) {
+            LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) hudMetricsRow.getLayoutParams();
+            lp.topMargin = dp(landscape ? 4 : 8);
+            hudMetricsRow.setLayoutParams(lp);
         }
         if (controllerDecksContainer != null && wheelDeckCard != null && armDeckCard != null) {
             controllerDecksContainer.setOrientation(landscape ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
+            if (controllerDecksContainer.getLayoutParams() instanceof LinearLayout.LayoutParams) {
+                LinearLayout.LayoutParams dLp = (LinearLayout.LayoutParams) controllerDecksContainer.getLayoutParams();
+                dLp.topMargin = dp(landscape ? 6 : 10);
+                controllerDecksContainer.setLayoutParams(dLp);
+            }
+
+            int deckPad = dp(landscape ? 8 : 12);
+            wheelDeckCard.setPadding(deckPad, deckPad, deckPad, deckPad);
+            armDeckCard.setPadding(deckPad, deckPad, deckPad, deckPad);
 
             LinearLayout.LayoutParams leftLp;
             LinearLayout.LayoutParams rightLp;
@@ -207,6 +280,86 @@ public class MainActivity extends Activity {
             wheelDeckCard.setLayoutParams(leftLp);
             armDeckCard.setLayoutParams(rightLp);
         }
+        if (modeTrackView != null && modeTrackView.getLayoutParams() instanceof LinearLayout.LayoutParams) {
+            LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) modeTrackView.getLayoutParams();
+            lp.topMargin = dp(landscape ? 5 : 10);
+            modeTrackView.setLayoutParams(lp);
+        }
+        int modeH = dp(landscape ? 34 : 40);
+        for (Button mb : new Button[]{modeAutoBtn, modeManualBtn}) {
+            if (mb != null && mb.getLayoutParams() instanceof LinearLayout.LayoutParams) {
+                LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) mb.getLayoutParams();
+                lp.height = modeH;
+                mb.setLayoutParams(lp);
+            }
+        }
+        if (dpadContainerBox != null) {
+            int padBoxPad = dp(landscape ? 6 : 10);
+            dpadContainerBox.setPadding(padBoxPad, padBoxPad, padBoxPad, padBoxPad);
+            if (dpadContainerBox.getLayoutParams() instanceof LinearLayout.LayoutParams) {
+                LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) dpadContainerBox.getLayoutParams();
+                lp.topMargin = dp(landscape ? 5 : 10);
+                dpadContainerBox.setLayoutParams(lp);
+            }
+        }
+        int dpadGap = dp(landscape ? 4 : 8);
+        for (LinearLayout dr : new LinearLayout[]{dpadRowMid, dpadRowBottom}) {
+            if (dr != null && dr.getLayoutParams() instanceof LinearLayout.LayoutParams) {
+                LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) dr.getLayoutParams();
+                lp.topMargin = dpadGap;
+                dr.setLayoutParams(lp);
+            }
+        }
+        int dpadH = dp(landscape ? 40 : 56);
+        for (Button db : dpadButtons) {
+            if (db != null && db.getLayoutParams() instanceof LinearLayout.LayoutParams) {
+                LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) db.getLayoutParams();
+                lp.height = dpadH;
+                db.setLayoutParams(lp);
+            }
+        }
+        for (int i = 0; i < armRows.size(); i++) {
+            LinearLayout ar = armRows.get(i);
+            if (ar != null && ar.getLayoutParams() instanceof LinearLayout.LayoutParams) {
+                LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) ar.getLayoutParams();
+                lp.topMargin = dp(landscape ? (i == 0 ? 5 : 4) : (i == 0 ? 10 : 8));
+                ar.setLayoutParams(lp);
+            }
+        }
+        int armH = dp(landscape ? 34 : 46);
+        for (Button ab : armActionButtons) {
+            if (ab != null && ab.getLayoutParams() instanceof LinearLayout.LayoutParams) {
+                LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) ab.getLayoutParams();
+                lp.height = armH;
+                ab.setLayoutParams(lp);
+            }
+        }
+        if (cameraSplitContainer != null && cameraViewportCard != null && cameraControlCard != null) {
+            cameraSplitContainer.setOrientation(landscape ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
+
+            LinearLayout.LayoutParams vpLp;
+            LinearLayout.LayoutParams ctrlLp;
+            if (landscape) {
+                vpLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.35f);
+                vpLp.rightMargin = dp(6);
+                ctrlLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.9f);
+                ctrlLp.leftMargin = dp(6);
+            } else {
+                vpLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                ctrlLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                ctrlLp.topMargin = dp(10);
+            }
+            cameraViewportCard.setLayoutParams(vpLp);
+            cameraControlCard.setLayoutParams(ctrlLp);
+
+            if (cameraFrameContainer != null) {
+                LinearLayout.LayoutParams frameLp = (LinearLayout.LayoutParams) cameraFrameContainer.getLayoutParams();
+                if (frameLp != null) {
+                    frameLp.height = dp(landscape ? 175 : 250);
+                    cameraFrameContainer.setLayoutParams(frameLp);
+                }
+            }
+        }
     }
 
     @Override
@@ -214,6 +367,10 @@ public class MainActivity extends Activity {
         super.onResume();
         if (isAuthenticated()) {
             startAutoPolling();
+            if (activeTabIndex == 1 && cameraLiveEnabled) {
+                mainHandler.removeCallbacks(cameraLoopRunnable);
+                mainHandler.post(cameraLoopRunnable);
+            }
         }
     }
 
@@ -221,12 +378,14 @@ public class MainActivity extends Activity {
     protected void onPause() {
         super.onPause();
         stopAutoPolling();
+        mainHandler.removeCallbacks(cameraLoopRunnable);
     }
 
     @Override
     protected void onDestroy() {
         super.onDestroy();
         stopAutoPolling();
+        stopCameraLoop();
         if (hideBannerRunnable != null) {
             mainHandler.removeCallbacks(hideBannerRunnable);
         }
@@ -240,6 +399,35 @@ public class MainActivity extends Activity {
 
     private void stopAutoPolling() {
         mainHandler.removeCallbacks(autoPollRunnable);
+    }
+
+    private void startCameraLoop() {
+        cameraLiveEnabled = true;
+        updateCameraToggleUi();
+        mainHandler.removeCallbacks(cameraLoopRunnable);
+        if (!cameraFetchInFlight.get()) {
+            fetchCameraFrame(true);
+        }
+    }
+
+    private void stopCameraLoop() {
+        cameraLiveEnabled = false;
+        mainHandler.removeCallbacks(cameraLoopRunnable);
+        updateCameraToggleUi();
+    }
+
+    private void updateCameraToggleUi() {
+        if (cameraToggleBtn != null) {
+            if (cameraLiveEnabled) {
+                cameraToggleBtn.setText("Pause Live");
+                cameraToggleBtn.setBackground(roundedBox("#B45309", "#F59E0B", dp(12)));
+                cameraToggleBtn.setTextColor(Color.WHITE);
+            } else {
+                cameraToggleBtn.setText("Start Live");
+                cameraToggleBtn.setBackground(roundedBox("#047857", "#10B981", dp(12)));
+                cameraToggleBtn.setTextColor(Color.WHITE);
+            }
+        }
     }
 
     private LinearLayout buildTopHeader() {
@@ -293,7 +481,9 @@ public class MainActivity extends Activity {
         headerSyncBtn.setOnClickListener(v -> {
             if (isAuthenticated()) {
                 fetchStatus(true);
-                fetchCommandHistory(1);
+                if (activeTabIndex == 1) {
+                    fetchCameraFrame(cameraLiveEnabled);
+                }
             }
         });
         bar.addView(headerSyncBtn, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(32)));
@@ -336,7 +526,7 @@ public class MainActivity extends Activity {
         card.addView(heading, topMarginLp(dp(4)));
 
         TextView sub = new TextView(this);
-        sub.setText("Sign in with your administrator account to sync telemetry and launch the dual-hand controller.");
+        sub.setText("Sign in with your administrator account to sync telemetry and launch the dual-hand controller & live robot camera.");
         sub.setTextColor(Color.parseColor("#52525B"));
         sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
         card.addView(sub, topMarginLp(dp(6)));
@@ -429,12 +619,12 @@ public class MainActivity extends Activity {
 
         FrameLayout pages = new FrameLayout(this);
         tabControllerView = buildControllerTab();
-        tabHistoryView = buildHistoryTab();
+        tabCameraView = buildCameraTab();
         tabSettingsView = buildSettingsTab();
 
         pages.addView(tabControllerView, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        pages.addView(tabHistoryView, new FrameLayout.LayoutParams(
+        pages.addView(tabCameraView, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         pages.addView(tabSettingsView, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
@@ -452,17 +642,14 @@ public class MainActivity extends Activity {
         bottomNavBar.setBackgroundColor(Color.parseColor("#0B1412"));
 
         navControllerBtn = createNavTabButton("Controller Pad", () -> switchTab(0));
-        navHistoryBtn = createNavTabButton("Commands", () -> {
-            switchTab(1);
-            fetchCommandHistory(1);
-        });
+        navCameraBtn = createNavTabButton("Live Camera", () -> switchTab(1));
         navSettingsBtn = createNavTabButton("Settings", () -> switchTab(2));
 
         bottomNavBar.addView(navControllerBtn, new LinearLayout.LayoutParams(0, dp(40), 1f));
         LinearLayout.LayoutParams midLp = new LinearLayout.LayoutParams(0, dp(40), 1f);
         midLp.leftMargin = dp(8);
         midLp.rightMargin = dp(8);
-        bottomNavBar.addView(navHistoryBtn, midLp);
+        bottomNavBar.addView(navCameraBtn, midLp);
         bottomNavBar.addView(navSettingsBtn, new LinearLayout.LayoutParams(0, dp(40), 1f));
 
         shell.addView(bottomNavBar, new LinearLayout.LayoutParams(
@@ -477,12 +664,13 @@ public class MainActivity extends Activity {
         scroll.setFillViewport(true);
         scroll.setBackgroundColor(Color.parseColor("#0B1412"));
 
-        LinearLayout col = new LinearLayout(this);
+        controllerScrollContent = new LinearLayout(this);
+        LinearLayout col = controllerScrollContent;
         col.setOrientation(LinearLayout.VERTICAL);
         col.setPadding(dp(12), dp(10), dp(12), dp(14));
 
-        // 1. Compact Telemetry HUD Bar
-        LinearLayout hudCard = createDarkCard("#111E1B", "#1E3A32");
+        // 1. Synced Telemetry HUD Card (Pickup Success, Reference Load, Bin Levels & Reset Bins)
+        hudCard = createDarkCard("#111E1B", "#1E3A32");
         hudCard.setPadding(dp(12), dp(10), dp(12), dp(10));
 
         LinearLayout hudTop = new LinearLayout(this);
@@ -500,7 +688,7 @@ public class MainActivity extends Activity {
         directStatusText.setText("ESP32 Ready");
         directStatusText.setTextColor(Color.parseColor("#6EE7B7"));
         directStatusText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
-        directStatusText.setPadding(0, 0, dp(10), 0);
+        directStatusText.setPadding(0, 0, dp(8), 0);
         hudTop.addView(directStatusText);
 
         telemetryStatusPill = new TextView(this);
@@ -510,52 +698,69 @@ public class MainActivity extends Activity {
         telemetryStatusPill.setPadding(dp(9), dp(3), dp(9), dp(3));
         styleStatusPill(telemetryStatusPill, "neutral");
         hudTop.addView(telemetryStatusPill);
+
+        Button quickEmptyBtn = createButton("Empty Bins", "#1F2937", "#FDE68A", "#92400E", dp(12), 10);
+        quickEmptyBtn.setPadding(dp(8), 0, dp(8), 0);
+        quickEmptyBtn.setOnClickListener(v -> {
+            v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+            confirmAndResetBins();
+        });
+        LinearLayout.LayoutParams emptyLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(26));
+        emptyLp.leftMargin = dp(8);
+        hudTop.addView(quickEmptyBtn, emptyLp);
+
         hudCard.addView(hudTop);
 
-        LinearLayout hudMetrics = new LinearLayout(this);
+        hudMetricsRow = new LinearLayout(this);
+        LinearLayout hudMetrics = hudMetricsRow;
         hudMetrics.setOrientation(LinearLayout.HORIZONTAL);
         hudMetrics.setGravity(Gravity.CENTER_VERTICAL);
 
-        // Battery compact block
-        LinearLayout batWrap = new LinearLayout(this);
-        batWrap.setOrientation(LinearLayout.VERTICAL);
-        LinearLayout batLabelRow = new LinearLayout(this);
-        batLabelRow.setOrientation(LinearLayout.HORIZONTAL);
-        TextView batTitle = new TextView(this);
-        batTitle.setText("BAT ");
-        batTitle.setTextColor(Color.parseColor("#9CA3AF"));
-        batTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10);
-        batTitle.setTypeface(Typeface.DEFAULT_BOLD);
-        batLabelRow.addView(batTitle);
+        // Pickup Success Rate compact block
+        LinearLayout successWrap = new LinearLayout(this);
+        successWrap.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout successLabelRow = new LinearLayout(this);
+        successLabelRow.setOrientation(LinearLayout.HORIZONTAL);
+        TextView successTitle = new TextView(this);
+        successTitle.setText("SUCCESS ");
+        successTitle.setTextColor(Color.parseColor("#9CA3AF"));
+        successTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10);
+        successTitle.setTypeface(Typeface.DEFAULT_BOLD);
+        successLabelRow.addView(successTitle);
 
-        telemetryBatteryText = new TextView(this);
-        telemetryBatteryText.setText("--%");
-        telemetryBatteryText.setTextColor(Color.WHITE);
-        telemetryBatteryText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
-        telemetryBatteryText.setTypeface(Typeface.DEFAULT_BOLD);
-        batLabelRow.addView(telemetryBatteryText);
-        batWrap.addView(batLabelRow);
+        telemetrySuccessText = new TextView(this);
+        telemetrySuccessText.setText("--%");
+        telemetrySuccessText.setTextColor(Color.WHITE);
+        telemetrySuccessText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        telemetrySuccessText.setTypeface(Typeface.DEFAULT_BOLD);
+        successLabelRow.addView(telemetrySuccessText);
+        successWrap.addView(successLabelRow);
 
-        FrameLayout batteryTrack = new FrameLayout(this);
-        batteryTrack.setBackground(roundedBox("#1F2937", "#374151", dp(99)));
-        batteryBarFill = new View(this);
-        batteryBarFill.setBackground(roundedBox("#10B981", "#10B981", dp(99)));
-        batteryTrack.addView(batteryBarFill, new FrameLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT));
+        FrameLayout successTrack = new FrameLayout(this);
+        successTrack.setBackground(roundedBox("#1F2937", "#374151", dp(99)));
+        successBarFill = new View(this);
+        successBarFill.setBackground(roundedBox("#10B981", "#10B981", dp(99)));
+        successTrack.addView(successBarFill, new FrameLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT));
         LinearLayout.LayoutParams trackLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(6));
         trackLp.topMargin = dp(4);
-        batWrap.addView(batteryTrack, trackLp);
+        successWrap.addView(successTrack, trackLp);
 
-        LinearLayout.LayoutParams batWrapLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.1f);
-        batWrapLp.rightMargin = dp(8);
-        hudMetrics.addView(batWrap, batWrapLp);
+        LinearLayout.LayoutParams successWrapLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.15f);
+        successWrapLp.rightMargin = dp(6);
+        hudMetrics.addView(successWrap, successWrapLp);
+
+        telemetryLoadChip = createDarkMetricChip("Load: 0/20 (0%)");
+        LinearLayout.LayoutParams lChipLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.05f);
+        lChipLp.rightMargin = dp(6);
+        hudMetrics.addView(telemetryLoadChip, lChipLp);
 
         telemetryPlasticBinText = createDarkMetricChip("Plastic: --");
-        LinearLayout.LayoutParams pChipLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        LinearLayout.LayoutParams pChipLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.9f);
         pChipLp.rightMargin = dp(6);
         hudMetrics.addView(telemetryPlasticBinText, pChipLp);
 
         telemetryGeneralBinText = createDarkMetricChip("General: --");
-        hudMetrics.addView(telemetryGeneralBinText, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        hudMetrics.addView(telemetryGeneralBinText, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.9f));
 
         hudCard.addView(hudMetrics, topMarginLp(dp(8)));
 
@@ -582,6 +787,158 @@ public class MainActivity extends Activity {
         return scroll;
     }
 
+    private View buildCameraTab() {
+        ScrollView scroll = new ScrollView(this);
+        scroll.setFillViewport(true);
+        scroll.setBackgroundColor(Color.parseColor("#0B1412"));
+
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        col.setPadding(dp(12), dp(10), dp(12), dp(16));
+
+        cameraSplitContainer = new LinearLayout(this);
+        cameraSplitContainer.setOrientation(isLandscape() ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
+
+        // Left / Top: Live Camera Feed Viewport Card
+        cameraViewportCard = createDarkCard("#111E1B", "#1E3A32");
+        LinearLayout camHeader = new LinearLayout(this);
+        camHeader.setOrientation(LinearLayout.HORIZONTAL);
+        camHeader.setGravity(Gravity.CENTER_VERTICAL);
+
+        TextView camTitle = new TextView(this);
+        camTitle.setText("LIVE ROBOT CAMERA");
+        camTitle.setTextColor(Color.parseColor("#A7F3D0"));
+        camTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        camTitle.setTypeface(Typeface.DEFAULT_BOLD);
+        camHeader.addView(camTitle, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        cameraLivePill = new TextView(this);
+        cameraLivePill.setText("Standby");
+        cameraLivePill.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10);
+        cameraLivePill.setTypeface(Typeface.DEFAULT_BOLD);
+        cameraLivePill.setPadding(dp(9), dp(3), dp(9), dp(3));
+        styleStatusPill(cameraLivePill, "neutral");
+        camHeader.addView(cameraLivePill);
+        cameraViewportCard.addView(camHeader);
+
+        cameraFrameContainer = new FrameLayout(this);
+        cameraFrameContainer.setBackground(roundedBox("#050A09", "#1F352E", dp(12)));
+        LinearLayout.LayoutParams frameLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(isLandscape() ? 210 : 250));
+        frameLp.topMargin = dp(8);
+
+        cameraPreviewImage = new ImageView(this);
+        cameraPreviewImage.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        cameraFrameContainer.addView(cameraPreviewImage, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        cameraPlaceholderText = new TextView(this);
+        cameraPlaceholderText.setText("Connecting to ESP32-CAM (" + getCameraBaseUrl() + ")...\nTap Start Live or Capture Frame.");
+        cameraPlaceholderText.setTextColor(Color.parseColor("#9CA3AF"));
+        cameraPlaceholderText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        cameraPlaceholderText.setGravity(Gravity.CENTER);
+        cameraPlaceholderText.setPadding(dp(16), dp(16), dp(16), dp(16));
+        cameraFrameContainer.addView(cameraPlaceholderText, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        cameraViewportCard.addView(cameraFrameContainer, frameLp);
+
+        cameraMetaText = new TextView(this);
+        cameraMetaText.setText("Source: " + buildCameraCaptureUrl(getCameraBaseUrl()));
+        cameraMetaText.setTextColor(Color.parseColor("#9CA3AF"));
+        cameraMetaText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        cameraViewportCard.addView(cameraMetaText, topMarginLp(dp(6)));
+
+        // Right / Bottom: Live Stream Controls & Quick Robot Actions
+        cameraControlCard = createDarkCard("#111E1B", "#1E3A32");
+        TextView ctrlTitle = new TextView(this);
+        ctrlTitle.setText("CAMERA & QUICK SORT");
+        ctrlTitle.setTextColor(Color.parseColor("#A7F3D0"));
+        ctrlTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        ctrlTitle.setTypeface(Typeface.DEFAULT_BOLD);
+        cameraControlCard.addView(ctrlTitle);
+
+        TextView ctrlSub = new TextView(this);
+        ctrlSub.setText("Streams live JPEG frames directly from ESP32-CAM or via your hosted Laravel snapshot proxy.");
+        ctrlSub.setTextColor(Color.parseColor("#9CA3AF"));
+        ctrlSub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        cameraControlCard.addView(ctrlSub, topMarginLp(dp(3)));
+
+        LinearLayout.LayoutParams halfL = new LinearLayout.LayoutParams(0, dp(46), 1f);
+        halfL.rightMargin = dp(5);
+        LinearLayout.LayoutParams halfR = new LinearLayout.LayoutParams(0, dp(46), 1f);
+        halfR.leftMargin = dp(5);
+
+        LinearLayout camBtnRow1 = new LinearLayout(this);
+        camBtnRow1.setOrientation(LinearLayout.HORIZONTAL);
+        cameraToggleBtn = createGamepadActionButton("Start Live", "#047857", "#FFFFFF", "#10B981");
+        cameraToggleBtn.setOnClickListener(v -> {
+            v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+            if (cameraLiveEnabled) {
+                stopCameraLoop();
+                cameraLivePill.setText("Paused");
+                styleStatusPill(cameraLivePill, "neutral");
+            } else {
+                startCameraLoop();
+            }
+        });
+        cameraSnapBtn = createGamepadActionButton("Capture Frame", "#182B26", "#FFFFFF", "#2D5247");
+        cameraSnapBtn.setOnClickListener(v -> {
+            v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+            fetchCameraFrame(false);
+        });
+        camBtnRow1.addView(cameraToggleBtn, halfL);
+        camBtnRow1.addView(cameraSnapBtn, halfR);
+        cameraControlCard.addView(camBtnRow1, topMarginLp(dp(10)));
+
+        LinearLayout camBtnRow2 = new LinearLayout(this);
+        camBtnRow2.setOrientation(LinearLayout.HORIZONTAL);
+        Button grabPlasticBtn = createGamepadActionButton("GRAB → PLASTIC\nBin (P)", "#064E3B", "#D1FAE5", "#10B981");
+        grabPlasticBtn.setOnClickListener(v -> {
+            v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+            sendDirectCommand("P");
+        });
+        Button grabGeneralBtn = createGamepadActionButton("GRAB → GENERAL\nBin (G)", "#1E293B", "#E2E8F0", "#475569");
+        grabGeneralBtn.setOnClickListener(v -> {
+            v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+            sendDirectCommand("G");
+        });
+        camBtnRow2.addView(grabPlasticBtn, halfL);
+        camBtnRow2.addView(grabGeneralBtn, halfR);
+        cameraControlCard.addView(camBtnRow2, topMarginLp(dp(8)));
+
+        LinearLayout camBtnRow3 = new LinearLayout(this);
+        camBtnRow3.setOrientation(LinearLayout.HORIZONTAL);
+        Button homeBtn = createGamepadActionButton("HOME ARM (H)", "#0F1D19", "#E5E7EB", "#2D5247");
+        homeBtn.setOnClickListener(v -> {
+            v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+            sendDirectCommand("H");
+        });
+        Button stopBtn = createGamepadActionButton("■ STOP (S)", "#B91C1C", "#FFFFFF", "#EF4444");
+        stopBtn.setOnClickListener(v -> {
+            v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+            setDriveMode(false);
+            sendDirectCommand("S");
+            sendApiCommand("STOP", true);
+        });
+        camBtnRow3.addView(homeBtn, halfL);
+        camBtnRow3.addView(stopBtn, halfR);
+        cameraControlCard.addView(camBtnRow3, topMarginLp(dp(8)));
+
+        cameraActionStatusText = new TextView(this);
+        cameraActionStatusText.setText("Direct command status: Ready");
+        cameraActionStatusText.setTextColor(Color.parseColor("#6EE7B7"));
+        cameraActionStatusText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        cameraControlCard.addView(cameraActionStatusText, topMarginLp(dp(10)));
+
+        cameraSplitContainer.addView(cameraViewportCard);
+        cameraSplitContainer.addView(cameraControlCard);
+        col.addView(cameraSplitContainer);
+
+        scroll.addView(col);
+        return scroll;
+    }
+
     private LinearLayout buildWheelMovementDeck() {
         LinearLayout card = createDarkCard("#111E1B", "#1E3A32");
 
@@ -604,7 +961,8 @@ public class MainActivity extends Activity {
         card.addView(head);
 
         // Segmented AUTO / MANUAL Mode Switch
-        LinearLayout modeTrack = new LinearLayout(this);
+        modeTrackView = new LinearLayout(this);
+        LinearLayout modeTrack = modeTrackView;
         modeTrack.setOrientation(LinearLayout.HORIZONTAL);
         modeTrack.setPadding(dp(4), dp(4), dp(4), dp(4));
         modeTrack.setBackground(roundedBox("#09110F", "#1F352E", dp(14)));
@@ -634,14 +992,17 @@ public class MainActivity extends Activity {
         card.addView(modeTrack, topMarginLp(dp(10)));
 
         // Recessed Gamepad D-Pad
-        LinearLayout padBox = new LinearLayout(this);
+        dpadContainerBox = new LinearLayout(this);
+        LinearLayout padBox = dpadContainerBox;
         padBox.setOrientation(LinearLayout.VERTICAL);
         padBox.setPadding(dp(10), dp(10), dp(10), dp(10));
         padBox.setBackground(roundedBox("#09110F", "#1F352E", dp(18)));
 
-        padBox.addView(buildDpadRow(null, "▲\nFWD", "F", false, null));
-        padBox.addView(buildDpadRow("◀\nLEFT", "■\nSTOP", "S", true, "▶\nRIGHT"), topMarginLp(dp(8)));
-        padBox.addView(buildDpadRow(null, "▼\nBACK", "B", false, null), topMarginLp(dp(8)));
+        padBox.addView(buildDpadRow(null, "▲ FWD", "F", false, null));
+        dpadRowMid = buildDpadRow("◀ LEFT", "■ STOP", "S", true, "▶ RIGHT");
+        padBox.addView(dpadRowMid, topMarginLp(dp(8)));
+        dpadRowBottom = buildDpadRow(null, "▼ BACK", "B", false, null);
+        padBox.addView(dpadRowBottom, topMarginLp(dp(8)));
         card.addView(padBox, topMarginLp(dp(10)));
 
         setDriveMode(false);
@@ -704,8 +1065,11 @@ public class MainActivity extends Activity {
             v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
             sendDirectCommand("C");
         });
+        armActionButtons.add(openBtn);
+        armActionButtons.add(closeBtn);
         gripRow.addView(openBtn, halfL);
         gripRow.addView(closeBtn, halfR);
+        armRows.add(gripRow);
         card.addView(gripRow, topMarginLp(dp(10)));
 
         // 2. Smart Grab -> Bin Sorting
@@ -721,8 +1085,15 @@ public class MainActivity extends Activity {
             v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
             sendDirectCommand("G");
         });
-        sortRow.addView(plasticBtn, halfL);
-        sortRow.addView(generalBtn, halfR);
+        LinearLayout.LayoutParams halfL2 = new LinearLayout.LayoutParams(0, dp(48), 1f);
+        halfL2.rightMargin = dp(5);
+        LinearLayout.LayoutParams halfR2 = new LinearLayout.LayoutParams(0, dp(48), 1f);
+        halfR2.leftMargin = dp(5);
+        armActionButtons.add(plasticBtn);
+        armActionButtons.add(generalBtn);
+        sortRow.addView(plasticBtn, halfL2);
+        sortRow.addView(generalBtn, halfR2);
+        armRows.add(sortRow);
         card.addView(sortRow, topMarginLp(dp(8)));
 
         // 3. Quick Arm Reach Poses
@@ -742,8 +1113,11 @@ public class MainActivity extends Activity {
         poseL.rightMargin = dp(5);
         LinearLayout.LayoutParams poseR = new LinearLayout.LayoutParams(0, dp(44), 1f);
         poseR.leftMargin = dp(5);
+        armActionButtons.add(frontPoseBtn);
+        armActionButtons.add(rearPoseBtn);
         poseRow.addView(frontPoseBtn, poseL);
         poseRow.addView(rearPoseBtn, poseR);
+        armRows.add(poseRow);
         card.addView(poseRow, topMarginLp(dp(8)));
 
         // 4. Base Swivel & Home Row
@@ -770,9 +1144,13 @@ public class MainActivity extends Activity {
         t2.leftMargin = dp(6);
         t2.rightMargin = dp(6);
         LinearLayout.LayoutParams t3 = new LinearLayout.LayoutParams(0, dp(48), 1f);
+        armActionButtons.add(baseLeftBtn);
+        armActionButtons.add(homeArmBtn);
+        armActionButtons.add(baseRightBtn);
         baseRow.addView(baseLeftBtn, t1);
         baseRow.addView(homeArmBtn, t2);
         baseRow.addView(baseRightBtn, t3);
+        armRows.add(baseRow);
         card.addView(baseRow, topMarginLp(dp(8)));
 
         return card;
@@ -789,7 +1167,9 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams c3 = new LinearLayout.LayoutParams(0, dp(56), 1f);
 
         if (leftLabel != null) {
-            row.addView(createHoldDriveButton(leftLabel, "L"), c1);
+            Button leftBtn = createHoldDriveButton(leftLabel, "L");
+            dpadButtons.add(leftBtn);
+            row.addView(leftBtn, c1);
         } else {
             row.addView(new View(this), c1);
         }
@@ -802,13 +1182,18 @@ public class MainActivity extends Activity {
                 sendDirectCommand("S");
                 sendApiCommand("STOP", true);
             });
+            dpadButtons.add(midBtn);
             row.addView(midBtn, c2);
         } else {
-            row.addView(createHoldDriveButton(centerLabel, centerCmd), c2);
+            Button midBtn = createHoldDriveButton(centerLabel, centerCmd);
+            dpadButtons.add(midBtn);
+            row.addView(midBtn, c2);
         }
 
         if (rightLabel != null) {
-            row.addView(createHoldDriveButton(rightLabel, "R"), c3);
+            Button rightBtn = createHoldDriveButton(rightLabel, "R");
+            dpadButtons.add(rightBtn);
+            row.addView(rightBtn, c3);
         } else {
             row.addView(new View(this), c3);
         }
@@ -857,49 +1242,6 @@ public class MainActivity extends Activity {
         return btn;
     }
 
-    private View buildHistoryTab() {
-        ScrollView scroll = new ScrollView(this);
-        scroll.setBackgroundColor(Color.parseColor("#F4F6F4"));
-        LinearLayout col = new LinearLayout(this);
-        col.setOrientation(LinearLayout.VERTICAL);
-        col.setPadding(dp(14), dp(14), dp(14), dp(22));
-
-        LinearLayout headerRow = new LinearLayout(this);
-        headerRow.setOrientation(LinearLayout.HORIZONTAL);
-        headerRow.setGravity(Gravity.CENTER_VERTICAL);
-
-        TextView title = new TextView(this);
-        title.setText("Recent Commands");
-        title.setTextColor(Color.parseColor("#18181B"));
-        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
-        title.setTypeface(Typeface.DEFAULT_BOLD);
-        headerRow.addView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
-        Button refreshBtn = createButton("Refresh", "#FFFFFF", "#065F46", "#A7F3D0", dp(10), 12);
-        refreshBtn.setOnClickListener(v -> fetchCommandHistory(1));
-        headerRow.addView(refreshBtn, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(36)));
-        col.addView(headerRow);
-
-        historyCardsContainer = new LinearLayout(this);
-        historyCardsContainer.setOrientation(LinearLayout.VERTICAL);
-        col.addView(historyCardsContainer, topMarginLp(dp(10)));
-
-        historyLoadMoreBtn = createButton("Load More Commands", "#FFFFFF", "#27272A", "#D4D4D8", dp(12), 13);
-        historyLoadMoreBtn.setVisibility(View.GONE);
-        historyLoadMoreBtn.setOnClickListener(v -> {
-            if (currentHistoryPage < lastHistoryPage) {
-                fetchCommandHistory(currentHistoryPage + 1);
-            }
-        });
-        LinearLayout.LayoutParams moreLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(44));
-        moreLp.topMargin = dp(12);
-        col.addView(historyLoadMoreBtn, moreLp);
-
-        scroll.addView(col);
-        return scroll;
-    }
-
     private View buildSettingsTab() {
         ScrollView scroll = new ScrollView(this);
         scroll.setBackgroundColor(Color.parseColor("#F4F6F4"));
@@ -933,6 +1275,27 @@ public class MainActivity extends Activity {
         accountCard.addView(logoutBtn, outLp);
         col.addView(accountCard);
 
+        LinearLayout binsCard = createLightCard();
+        TextView bTitle = new TextView(this);
+        bTitle.setText("Robot Bin Management");
+        bTitle.setTextColor(Color.parseColor("#18181B"));
+        bTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+        bTitle.setTypeface(Typeface.DEFAULT_BOLD);
+        binsCard.addView(bTitle);
+
+        TextView bDesc = new TextView(this);
+        bDesc.setText("Reset plastic waste, general waste, and reference load counters back to 0% after physically emptying the robot bins.");
+        bDesc.setTextColor(Color.parseColor("#52525B"));
+        bDesc.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        binsCard.addView(bDesc, topMarginLp(dp(4)));
+
+        Button resetBinsBtn = createButton("Empty / Reset Bins (0%)", "#FFFBEB", "#92400E", "#FDE68A", dp(12), 13);
+        resetBinsBtn.setOnClickListener(v -> confirmAndResetBins());
+        LinearLayout.LayoutParams resetLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(44));
+        resetLp.topMargin = dp(12);
+        binsCard.addView(resetBinsBtn, resetLp);
+        col.addView(binsCard, topMarginLp(dp(12)));
+
         LinearLayout connCard = createLightCard();
         TextView cTitle = new TextView(this);
         cTitle.setText("Connection Endpoints");
@@ -951,14 +1314,23 @@ public class MainActivity extends Activity {
         connCard.addView(settingsApiUrlInput, topMarginLp(dp(6)));
 
         connCard.addView(createFieldLabel("Direct ESP32 Robot Controller URL"), topMarginLp(dp(12)));
-        settingsDirectUrlInput = createInput(getDirectUrl(), "http://192.168.4.1",
+        settingsDirectUrlInput = createInput(getDirectUrl(), DEFAULT_DIRECT_URL,
                 InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
         connCard.addView(settingsDirectUrlInput, topMarginLp(dp(6)));
+
+        connCard.addView(createFieldLabel("Direct ESP32-CAM URL"), topMarginLp(dp(12)));
+        settingsCameraUrlInput = createInput(getCameraBaseUrl(), DEFAULT_CAMERA_URL,
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        connCard.addView(settingsCameraUrlInput, topMarginLp(dp(6)));
 
         Button saveBtn = createButton("Save Connection Settings", "#047857", "#FFFFFF", "#065F46", dp(12), 13);
         saveBtn.setOnClickListener(v -> {
             String normalizedApi = normalizeUrl(settingsApiUrlInput.getText().toString(), false);
             String normalizedDirect = normalizeUrl(settingsDirectUrlInput.getText().toString(), true);
+            String normalizedCam = normalizeUrl(settingsCameraUrlInput.getText().toString(), true);
+            if (normalizedCam.isEmpty()) {
+                normalizedCam = DEFAULT_CAMERA_URL;
+            }
             String robotId = settingsRobotIdInput.getText().toString().trim();
             if (robotId.isEmpty()) {
                 robotId = "ROBOT-001";
@@ -967,10 +1339,12 @@ public class MainActivity extends Activity {
                     .putString(KEY_ROBOT_ID, robotId)
                     .putString(KEY_BASE_URL, normalizedApi)
                     .putString(KEY_DIRECT_URL, normalizedDirect)
+                    .putString(KEY_CAMERA_URL, normalizedCam)
                     .apply();
             settingsRobotIdInput.setText(robotId);
             settingsApiUrlInput.setText(normalizedApi);
             settingsDirectUrlInput.setText(normalizedDirect);
+            settingsCameraUrlInput.setText(normalizedCam);
             telemetryRobotText.setText(getRobotId());
             updateHeaderSubtitle();
             showBanner("Connection settings saved.", false);
@@ -991,6 +1365,18 @@ public class MainActivity extends Activity {
         directTestResultText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
         directTestResultText.setVisibility(View.GONE);
         connCard.addView(directTestResultText, topMarginLp(dp(6)));
+
+        Button testCameraBtn = createButton("Test ESP32-CAM Capture", "#FFFFFF", "#065F46", "#A7F3D0", dp(12), 13);
+        testCameraBtn.setOnClickListener(v -> testCameraConnection());
+        LinearLayout.LayoutParams testCamLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(42));
+        testCamLp.topMargin = dp(8);
+        connCard.addView(testCameraBtn, testCamLp);
+
+        cameraTestResultText = new TextView(this);
+        cameraTestResultText.setTextColor(Color.parseColor("#71717A"));
+        cameraTestResultText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        cameraTestResultText.setVisibility(View.GONE);
+        connCard.addView(cameraTestResultText, topMarginLp(dp(6)));
 
         col.addView(connCard, topMarginLp(dp(12)));
         scroll.addView(col);
@@ -1031,21 +1417,63 @@ public class MainActivity extends Activity {
         });
     }
 
+    private void testCameraConnection() {
+        String raw = normalizeUrl(settingsCameraUrlInput.getText().toString(), true);
+        String target = buildCameraCaptureUrl(raw.isEmpty() ? DEFAULT_CAMERA_URL : raw);
+        cameraTestResultText.setVisibility(View.VISIBLE);
+        cameraTestResultText.setTextColor(Color.parseColor("#52525B"));
+        cameraTestResultText.setText("Capturing test frame from " + target + "...");
+        executor.execute(() -> {
+            try {
+                byte[] bytes = fetchImageBytes(target, null);
+                Bitmap bmp = bytes != null ? BitmapFactory.decodeByteArray(bytes, 0, bytes.length) : null;
+                runOnUiThread(() -> {
+                    if (bmp != null) {
+                        cameraTestResultText.setTextColor(Color.parseColor("#065F46"));
+                        cameraTestResultText.setText(String.format(Locale.US,
+                                "ESP32-CAM reachable (%dx%d, %.1f KB).",
+                                bmp.getWidth(), bmp.getHeight(), bytes.length / 1024f));
+                    } else {
+                        cameraTestResultText.setTextColor(Color.parseColor("#92400E"));
+                        cameraTestResultText.setText("ESP32-CAM responded, but did not return a valid image.");
+                    }
+                });
+            } catch (Exception e) {
+                runOnUiThread(() -> {
+                    cameraTestResultText.setTextColor(Color.parseColor("#991B1B"));
+                    cameraTestResultText.setText("Cannot reach " + target + ". Ensure your phone is on TrashCollector_Robot or TrashCollector_CAM.");
+                });
+            }
+        });
+    }
+
     private void switchTab(int index) {
         activeTabIndex = index;
         tabControllerView.setVisibility(index == 0 ? View.VISIBLE : View.GONE);
-        tabHistoryView.setVisibility(index == 1 ? View.VISIBLE : View.GONE);
+        tabCameraView.setVisibility(index == 1 ? View.VISIBLE : View.GONE);
         tabSettingsView.setVisibility(index == 2 ? View.VISIBLE : View.GONE);
 
         styleNavButton(navControllerBtn, index == 0);
-        styleNavButton(navHistoryBtn, index == 1);
+        styleNavButton(navCameraBtn, index == 1);
         styleNavButton(navSettingsBtn, index == 2);
+
+        if (index == 1) {
+            if (isAuthenticated()) {
+                startCameraLoop();
+            }
+        } else {
+            stopCameraLoop();
+        }
     }
 
     private Button createNavTabButton(String label, Runnable onClick) {
         Button b = new Button(this);
         b.setText(label);
         b.setAllCaps(false);
+        b.setGravity(Gravity.CENTER);
+        b.setMinHeight(0);
+        b.setMinimumHeight(0);
+        b.setPadding(dp(6), dp(2), dp(6), dp(2));
         b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
         b.setOnClickListener(v -> onClick.run());
         return b;
@@ -1070,13 +1498,17 @@ public class MainActivity extends Activity {
             accountEmailText.setText(prefs.getString(KEY_USER_EMAIL, ""));
             settingsApiUrlInput.setText(getBaseUrl());
             settingsDirectUrlInput.setText(getDirectUrl());
+            settingsCameraUrlInput.setText(getCameraBaseUrl());
             settingsRobotIdInput.setText(getRobotId());
             telemetryRobotText.setText(getRobotId());
             fetchStatus(true);
-            fetchCommandHistory(1);
             startAutoPolling();
+            if (activeTabIndex == 1) {
+                startCameraLoop();
+            }
         } else {
             stopAutoPolling();
+            stopCameraLoop();
             setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
             mainShell.setVisibility(View.GONE);
             loginScreen.setVisibility(View.VISIBLE);
@@ -1210,35 +1642,7 @@ public class MainActivity extends Activity {
                     try {
                         JSONObject json = new JSONObject(res.body);
                         telemetryRobotText.setText(json.optString("robot_id", getRobotId()));
-                        JSONObject tel = json.optJSONObject("telemetry");
-                        if (tel != null) {
-                            String movement = tel.optString("movement_status", "Active");
-                            telemetryStatusPill.setText(movement);
-                            String low = movement.toLowerCase(Locale.US);
-                            if (low.contains("stop")) {
-                                styleStatusPill(telemetryStatusPill, "danger");
-                            } else if (low.contains("idle") || low.contains("reset") || low.contains("pause")) {
-                                styleStatusPill(telemetryStatusPill, "warning");
-                            } else {
-                                styleStatusPill(telemetryStatusPill, "success");
-                            }
-
-                            int bat = (int) Math.max(0, Math.min(100, Math.round(tel.optDouble("battery_level", 0))));
-                            telemetryBatteryText.setText(bat + "%");
-                            updateBatteryBar(bat);
-
-                            telemetryPlasticBinText.setText("Plastic: " + tel.optString("plastic_bin_level", "--"));
-                            telemetryGeneralBinText.setText("General: " + tel.optString("general_bin_level", "--"));
-                            telemetryUpdatedText.setText("Updated: " + tel.optString("updated_human", "Recently"));
-                        } else {
-                            telemetryStatusPill.setText("No Telemetry");
-                            styleStatusPill(telemetryStatusPill, "neutral");
-                            telemetryBatteryText.setText("--%");
-                            updateBatteryBar(0);
-                            telemetryPlasticBinText.setText("Plastic: --");
-                            telemetryGeneralBinText.setText("General: --");
-                            telemetryUpdatedText.setText("Waiting for robot telemetry");
-                        }
+                        applyTelemetryJson(json.optJSONObject("telemetry"));
                     } catch (Exception ignored) {
                     }
                 });
@@ -1256,21 +1660,236 @@ public class MainActivity extends Activity {
         });
     }
 
-    private void updateBatteryBar(int percent) {
-        if (batteryBarFill == null) {
+    private void applyTelemetryJson(JSONObject tel) {
+        if (tel != null) {
+            String movement = tel.optString("movement_status", "Active");
+            telemetryStatusPill.setText(movement);
+            String low = movement.toLowerCase(Locale.US);
+            if (low.contains("stop")) {
+                styleStatusPill(telemetryStatusPill, "danger");
+            } else if (low.contains("idle") || low.contains("reset") || low.contains("pause")) {
+                styleStatusPill(telemetryStatusPill, "warning");
+            } else {
+                styleStatusPill(telemetryStatusPill, "success");
+            }
+
+            int succ = tel.optInt("successful_pickup_count", 0);
+            int fail = tel.optInt("failed_pickup_count", 0);
+            int totalPickups = succ + fail;
+            if (!tel.isNull("pickup_success_rate") && totalPickups > 0) {
+                int rate = Math.max(0, Math.min(100, tel.optInt("pickup_success_rate", 0)));
+                telemetrySuccessText.setText(rate + "% (" + succ + "/" + totalPickups + ")");
+                updateSuccessBar(rate);
+            } else {
+                telemetrySuccessText.setText("--%");
+                updateSuccessBar(0);
+            }
+
+            int totalWaste = tel.optInt("total_waste_count",
+                    tel.optInt("plastic_waste_count", 0) + tel.optInt("general_waste_count", 0));
+            int limit = Math.max(1, tel.optInt("load_capacity_limit", 20));
+            int loadPct = tel.has("load_capacity_usage")
+                    ? Math.max(0, Math.min(100, tel.optInt("load_capacity_usage", 0)))
+                    : Math.min(100, Math.round((totalWaste * 100f) / limit));
+            telemetryLoadChip.setText("Load: " + totalWaste + "/" + limit + " (" + loadPct + "%)");
+
+            telemetryPlasticBinText.setText("Plastic: " + tel.optString("plastic_bin_level", "--"));
+            telemetryGeneralBinText.setText("General: " + tel.optString("general_bin_level", "--"));
+            telemetryUpdatedText.setText("Updated: " + tel.optString("updated_human", "Recently"));
+        } else {
+            telemetryStatusPill.setText("No Telemetry");
+            styleStatusPill(telemetryStatusPill, "neutral");
+            telemetrySuccessText.setText("--%");
+            updateSuccessBar(0);
+            telemetryLoadChip.setText("Load: 0/20 (0%)");
+            telemetryPlasticBinText.setText("Plastic: --");
+            telemetryGeneralBinText.setText("General: --");
+            telemetryUpdatedText.setText("Waiting for robot telemetry");
+        }
+    }
+
+    private void updateSuccessBar(int percent) {
+        if (successBarFill == null) {
             return;
         }
-        batteryBarFill.post(() -> {
-            View parent = (View) batteryBarFill.getParent();
+        successBarFill.post(() -> {
+            View parent = (View) successBarFill.getParent();
             int totalWidth = parent != null ? parent.getWidth() : 0;
             if (totalWidth > 0) {
-                ViewGroup.LayoutParams lp = batteryBarFill.getLayoutParams();
+                ViewGroup.LayoutParams lp = successBarFill.getLayoutParams();
                 lp.width = Math.round(totalWidth * (percent / 100f));
-                batteryBarFill.setLayoutParams(lp);
+                successBarFill.setLayoutParams(lp);
             }
-            String colorHex = percent <= 20 ? "#EF4444" : (percent <= 45 ? "#F59E0B" : "#10B981");
-            batteryBarFill.setBackground(roundedBox(colorHex, colorHex, dp(99)));
+            String colorHex = percent >= 70 ? "#10B981" : (percent >= 40 ? "#F59E0B" : (percent > 0 ? "#EF4444" : "#374151"));
+            successBarFill.setBackground(roundedBox(colorHex, colorHex, dp(99)));
         });
+    }
+
+    private void confirmAndResetBins() {
+        new AlertDialog.Builder(this)
+                .setTitle("Empty Robot Bins?")
+                .setMessage("Reset plastic waste, general waste, and reference load counts to 0% for " + getRobotId() + "?")
+                .setPositiveButton("Empty Bins", (dialog, which) -> performResetBins())
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private void performResetBins() {
+        executor.execute(() -> {
+            try {
+                JSONObject payload = new JSONObject();
+                payload.put("robot_id", getRobotId());
+                ApiResponse res = requestApi("POST", "/api/v1/mobile/bins/reset", payload.toString(), true);
+                runOnUiThread(() -> {
+                    if (res.code == 401) {
+                        handleSessionExpired();
+                        return;
+                    }
+                    try {
+                        JSONObject json = new JSONObject(res.body);
+                        boolean isError = res.code >= 400;
+                        showBanner(json.optString("message", "Bins reset to 0%."), isError);
+                        if (!isError) {
+                            applyTelemetryJson(json.optJSONObject("telemetry"));
+                        }
+                    } catch (Exception e) {
+                        showBanner("Bin reset response HTTP " + res.code, res.code >= 400);
+                    }
+                });
+            } catch (Exception e) {
+                runOnUiThread(() -> showBanner("Cannot reach Laravel API to reset bins.", true));
+            }
+        });
+    }
+
+    private void fetchCameraFrame(boolean scheduleNext) {
+        if (!cameraFetchInFlight.compareAndSet(false, true)) {
+            return;
+        }
+        executor.execute(() -> {
+            boolean frameOk = false;
+            long startMs = System.currentTimeMillis();
+            Bitmap decoded = null;
+            String sourceUsed = "Direct";
+            int byteCount = 0;
+
+            try {
+                String directCamUrl = buildCameraCaptureUrl(getCameraBaseUrl());
+                byte[] bytes = null;
+                try {
+                    bytes = fetchImageBytes(directCamUrl, null);
+                } catch (Exception ignored) {
+                    bytes = null;
+                }
+
+                if (bytes == null && !getBaseUrl().isEmpty() && isAuthenticated()) {
+                    sourceUsed = "Proxy";
+                    try {
+                        bytes = fetchImageBytes(getBaseUrl() + "/api/v1/mobile/camera/snapshot", prefs.getString(KEY_TOKEN, ""));
+                    } catch (Exception ignored) {
+                        bytes = null;
+                    }
+                }
+
+                if (bytes != null && bytes.length > 0) {
+                    decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.length);
+                    byteCount = bytes.length;
+                }
+
+                final Bitmap finalBmp = decoded;
+                final String finalSource = sourceUsed;
+                final int finalBytes = byteCount;
+                final long elapsed = Math.max(1L, System.currentTimeMillis() - startMs);
+
+                if (finalBmp != null) {
+                    frameOk = true;
+                    long nowMs = System.currentTimeMillis();
+                    float fps = lastCameraFrameTimestamp > 0
+                            ? Math.min(30f, 1000f / Math.max(50L, nowMs - lastCameraFrameTimestamp))
+                            : 0f;
+                    lastCameraFrameTimestamp = nowMs;
+
+                    runOnUiThread(() -> {
+                        if (cameraPreviewImage != null) {
+                            cameraPreviewImage.setImageBitmap(finalBmp);
+                        }
+                        if (cameraPlaceholderText != null) {
+                            cameraPlaceholderText.setVisibility(View.GONE);
+                        }
+                        if (cameraLivePill != null) {
+                            if (cameraLiveEnabled && fps > 0.1f) {
+                                cameraLivePill.setText(String.format(Locale.US, "Live • %.1f FPS", fps));
+                            } else {
+                                cameraLivePill.setText("Snapshot OK");
+                            }
+                            styleStatusPill(cameraLivePill, "success");
+                        }
+                        if (cameraMetaText != null) {
+                            cameraMetaText.setText(String.format(Locale.US, "%dx%d • %d ms • %s (%.1f KB)",
+                                    finalBmp.getWidth(), finalBmp.getHeight(), elapsed, finalSource, finalBytes / 1024f));
+                        }
+                    });
+                } else {
+                    runOnUiThread(() -> {
+                        if (cameraLivePill != null) {
+                            cameraLivePill.setText("CAM Offline");
+                            styleStatusPill(cameraLivePill, "warning");
+                        }
+                        if (cameraMetaText != null) {
+                            cameraMetaText.setText("Check ESP32-CAM at " + getCameraBaseUrl());
+                        }
+                    });
+                }
+            } finally {
+                cameraFetchInFlight.set(false);
+                if (scheduleNext && cameraLiveEnabled && activeTabIndex == 1 && isAuthenticated()) {
+                    mainHandler.removeCallbacks(cameraLoopRunnable);
+                    mainHandler.postDelayed(cameraLoopRunnable, frameOk ? CAMERA_FRAME_DELAY_MS : 1200L);
+                }
+            }
+        });
+    }
+
+    private byte[] fetchImageBytes(String targetUrl, String bearerToken) throws Exception {
+        HttpURLConnection conn = null;
+        try {
+            URL url = new URL(targetUrl);
+            conn = (HttpURLConnection) url.openConnection();
+            conn.setRequestMethod("GET");
+            conn.setConnectTimeout(2500);
+            conn.setReadTimeout(3500);
+            conn.setRequestProperty("Cache-Control", "no-cache");
+            conn.setRequestProperty("Accept", "image/*, application/json");
+            if (bearerToken != null && !bearerToken.isEmpty()) {
+                conn.setRequestProperty("Authorization", "Bearer " + bearerToken);
+            }
+            int code = conn.getResponseCode();
+            if (code < 200 || code >= 300) {
+                return null;
+            }
+            String contentType = conn.getContentType();
+            if (contentType != null && contentType.toLowerCase(Locale.US).contains("application/json")) {
+                return null;
+            }
+            try (InputStream is = conn.getInputStream();
+                 ByteArrayOutputStream baos = new ByteArrayOutputStream()) {
+                byte[] buffer = new byte[8192];
+                int read;
+                int total = 0;
+                while ((read = is.read(buffer)) != -1) {
+                    total += read;
+                    if (total > MAX_CAMERA_BYTES) {
+                        return null;
+                    }
+                    baos.write(buffer, 0, read);
+                }
+                return baos.toByteArray();
+            }
+        } finally {
+            if (conn != null) {
+                conn.disconnect();
+            }
+        }
     }
 
     private void sendApiCommand(String command, boolean silentOnOffline) {
@@ -1292,9 +1911,6 @@ public class MainActivity extends Activity {
                             return;
                         }
                         showBanner(json.optString("message", "Command " + command + " queued."), isError);
-                        if (activeTabIndex == 1) {
-                            fetchCommandHistory(1);
-                        }
                     } catch (Exception e) {
                         if (!silentOnOffline) {
                             showBanner("Command response HTTP " + res.code, res.code >= 400);
@@ -1314,8 +1930,13 @@ public class MainActivity extends Activity {
     }
 
     private void sendDirectPath(String path, String label) {
+        String sendingMsg = "Sending " + label + "...";
         directStatusText.setTextColor(Color.parseColor("#6EE7B7"));
-        directStatusText.setText("Sending " + label + "...");
+        directStatusText.setText(sendingMsg);
+        if (cameraActionStatusText != null) {
+            cameraActionStatusText.setTextColor(Color.parseColor("#6EE7B7"));
+            cameraActionStatusText.setText("Direct command: " + sendingMsg);
+        }
         executor.execute(() -> {
             HttpURLConnection conn = null;
             try {
@@ -1326,13 +1947,23 @@ public class MainActivity extends Activity {
                 conn.setReadTimeout(2500);
                 int code = conn.getResponseCode();
                 runOnUiThread(() -> {
-                    directStatusText.setTextColor(Color.parseColor(code == 200 ? "#6EE7B7" : "#FCD34D"));
-                    directStatusText.setText(code == 200 ? "Sent: " + label : "ESP32 HTTP " + code);
+                    String color = code == 200 ? "#6EE7B7" : "#FCD34D";
+                    String msg = code == 200 ? "Sent: " + label : "ESP32 HTTP " + code;
+                    directStatusText.setTextColor(Color.parseColor(color));
+                    directStatusText.setText(msg);
+                    if (cameraActionStatusText != null) {
+                        cameraActionStatusText.setTextColor(Color.parseColor(color));
+                        cameraActionStatusText.setText("Direct command: " + msg);
+                    }
                 });
             } catch (Exception e) {
                 runOnUiThread(() -> {
                     directStatusText.setTextColor(Color.parseColor("#FCA5A5"));
                     directStatusText.setText("ESP32 AP unreachable");
+                    if (cameraActionStatusText != null) {
+                        cameraActionStatusText.setTextColor(Color.parseColor("#FCA5A5"));
+                        cameraActionStatusText.setText("Direct command: ESP32 AP unreachable (" + getDirectUrl() + ")");
+                    }
                 });
             } finally {
                 if (conn != null) {
@@ -1340,96 +1971,6 @@ public class MainActivity extends Activity {
                 }
             }
         });
-    }
-
-    private void fetchCommandHistory(int page) {
-        executor.execute(() -> {
-            try {
-                ApiResponse res = requestApi("GET",
-                        "/api/v1/mobile/commands?robot_id=" + Uri.encode(getRobotId()) + "&page=" + page, null, true);
-                runOnUiThread(() -> {
-                    if (res.code == 401) {
-                        handleSessionExpired();
-                        return;
-                    }
-                    if (res.code != 200) {
-                        return;
-                    }
-                    try {
-                        JSONObject json = new JSONObject(res.body);
-                        JSONArray data = json.optJSONArray("data");
-                        JSONObject meta = json.optJSONObject("meta");
-                        currentHistoryPage = meta != null ? meta.optInt("current_page", page) : page;
-                        lastHistoryPage = meta != null ? meta.optInt("last_page", 1) : 1;
-
-                        if (page == 1) {
-                            historyCardsContainer.removeAllViews();
-                        }
-                        if (data == null || data.length() == 0) {
-                            if (page == 1) {
-                                TextView empty = new TextView(this);
-                                empty.setText("No commands queued yet for " + getRobotId() + ".");
-                                empty.setTextColor(Color.parseColor("#71717A"));
-                                empty.setPadding(dp(8), dp(16), dp(8), dp(16));
-                                historyCardsContainer.addView(empty);
-                            }
-                        } else {
-                            for (int i = 0; i < data.length(); i++) {
-                                JSONObject item = data.getJSONObject(i);
-                                historyCardsContainer.addView(buildCommandCard(item), topMarginLp(dp(8)));
-                            }
-                        }
-                        historyLoadMoreBtn.setVisibility(currentHistoryPage < lastHistoryPage ? View.VISIBLE : View.GONE);
-                    } catch (Exception ignored) {
-                    }
-                });
-            } catch (Exception ignored) {
-            }
-        });
-    }
-
-    private View buildCommandCard(JSONObject item) {
-        LinearLayout card = createLightCard();
-        LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setGravity(Gravity.CENTER_VERTICAL);
-
-        LinearLayout left = new LinearLayout(this);
-        left.setOrientation(LinearLayout.VERTICAL);
-
-        TextView cmdText = new TextView(this);
-        cmdText.setText(item.optString("command", "COMMAND"));
-        cmdText.setTextColor(Color.parseColor("#18181B"));
-        cmdText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
-        cmdText.setTypeface(Typeface.DEFAULT_BOLD);
-        left.addView(cmdText);
-
-        TextView metaText = new TextView(this);
-        metaText.setText(item.optString("robot_id", "ROBOT-001") + " • " + item.optString("created_human", "Recently"));
-        metaText.setTextColor(Color.parseColor("#71717A"));
-        metaText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
-        left.addView(metaText, topMarginLp(dp(2)));
-
-        row.addView(left, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
-        String status = item.optString("status", "pending");
-        TextView badge = new TextView(this);
-        badge.setText(status);
-        badge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
-        badge.setTypeface(Typeface.DEFAULT_BOLD);
-        badge.setPadding(dp(10), dp(4), dp(10), dp(4));
-        if ("completed".equalsIgnoreCase(status) || "received".equalsIgnoreCase(status)
-                || "executed".equalsIgnoreCase(status) || "acknowledged".equalsIgnoreCase(status)) {
-            styleStatusPill(badge, "success");
-        } else if ("cancelled".equalsIgnoreCase(status) || "expired".equalsIgnoreCase(status)
-                || "failed".equalsIgnoreCase(status)) {
-            styleStatusPill(badge, "danger");
-        } else {
-            styleStatusPill(badge, "warning");
-        }
-        row.addView(badge);
-        card.addView(row);
-        return card;
     }
 
     private ApiResponse requestApi(String method, String path, String jsonBody, boolean withAuth) throws Exception {
@@ -1498,6 +2039,17 @@ public class MainActivity extends Activity {
         return cleaned;
     }
 
+    private String buildCameraCaptureUrl(String base) {
+        String cleaned = (base == null ? DEFAULT_CAMERA_URL : base).replaceAll("/+$", "");
+        if (cleaned.isEmpty()) {
+            cleaned = DEFAULT_CAMERA_URL;
+        }
+        if (cleaned.endsWith("/capture") || cleaned.endsWith("/snapshot")) {
+            return cleaned;
+        }
+        return cleaned + "/capture";
+    }
+
     private boolean isAuthenticated() {
         String token = prefs.getString(KEY_TOKEN, "");
         return token != null && !token.isEmpty();
@@ -1510,6 +2062,11 @@ public class MainActivity extends Activity {
     private String getDirectUrl() {
         String url = prefs.getString(KEY_DIRECT_URL, DEFAULT_DIRECT_URL).replaceAll("/+$", "");
         return url.isEmpty() ? DEFAULT_DIRECT_URL : url;
+    }
+
+    private String getCameraBaseUrl() {
+        String url = prefs.getString(KEY_CAMERA_URL, DEFAULT_CAMERA_URL).replaceAll("/+$", "");
+        return url.isEmpty() ? DEFAULT_CAMERA_URL : url;
     }
 
     private String getRobotId() {
@@ -1558,10 +2115,10 @@ public class MainActivity extends Activity {
         TextView tv = new TextView(this);
         tv.setText(text);
         tv.setTextColor(Color.parseColor("#E5E7EB"));
-        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10);
         tv.setTypeface(Typeface.DEFAULT_BOLD);
         tv.setGravity(Gravity.CENTER);
-        tv.setPadding(dp(8), dp(6), dp(8), dp(6));
+        tv.setPadding(dp(6), dp(6), dp(6), dp(6));
         tv.setBackground(roundedBox("#09110F", "#1F352E", dp(10)));
         return tv;
     }
@@ -1616,6 +2173,10 @@ public class MainActivity extends Activity {
         Button b = new Button(this);
         b.setText(label);
         b.setAllCaps(false);
+        b.setGravity(Gravity.CENTER);
+        b.setMinHeight(0);
+        b.setMinimumHeight(0);
+        b.setPadding(dp(6), dp(2), dp(6), dp(2));
         b.setTextSize(TypedValue.COMPLEX_UNIT_SP, textSp);
         b.setTypeface(Typeface.DEFAULT_BOLD);
         b.setTextColor(Color.parseColor(textHex));

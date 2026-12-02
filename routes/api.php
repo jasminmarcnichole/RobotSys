@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\Api\MobileAuthController;
 use App\Http\Controllers\Api\MobileControllerController;
+use App\Http\Controllers\CameraDetectionController;
 use App\Http\Controllers\OnboardVisionController;
 use App\Http\Controllers\RobotCommandController;
 use App\Http\Controllers\RobotLogController;
@@ -31,6 +32,14 @@ Route::prefix('v1/mobile')->group(function (): void {
         Route::post('/commands', [MobileControllerController::class, 'sendCommand'])
             ->middleware(['ability:mobile:control', 'throttle:robot-command', PreventStaleRobotCommands::class])
             ->name('api.mobile.commands.store');
+
+        Route::post('/bins/reset', [MobileControllerController::class, 'resetBins'])
+            ->middleware(['ability:mobile:control', 'throttle:20,1,robot-bins-reset'])
+            ->name('api.mobile.bins.reset');
+
+        Route::get('/camera/snapshot', [CameraDetectionController::class, 'snapshot'])
+            ->middleware(['ability:mobile:control', 'throttle:120,1,robot-camera-snapshot'])
+            ->name('api.mobile.camera.snapshot');
     });
 });
 

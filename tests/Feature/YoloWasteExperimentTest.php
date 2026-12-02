@@ -223,16 +223,40 @@ print('YOLO inference guards passed')
 PY);
     }
 
+    private static ?array $resolvedWindowsPython = null;
+
     private function runPython(string $code): void
     {
         $python = (new ExecutableFinder)->find(PHP_OS_FAMILY === 'Windows' ? 'py' : 'python3');
         if ($python === null) {
             $this->markTestSkipped('Python is required for YOLO experiment guards.');
         }
-        $command = PHP_OS_FAMILY === 'Windows' ? [$python, '-3.12'] : [$python];
+        $command = $this->pythonCommand($python);
         $process = new Process([...$command, '-', resource_path('ml'), $this->directory]);
         $process->setInput($code)->setTimeout(30)->run();
 
         $this->assertSame(0, $process->getExitCode(), $process->getErrorOutput().$process->getOutput());
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function pythonCommand(string $python): array
+    {
+        if (PHP_OS_FAMILY !== 'Windows') {
+            return [$python];
+        }
+        if (self::$resolvedWindowsPython !== null) {
+            return self::$resolvedWindowsPython;
+        }
+        foreach (['-3.12', '-3.11', '-3.13', '-3.14'] as $flag) {
+            $probe = new Process([$python, $flag, '-c', 'import sys']);
+            $probe->run();
+            if ($probe->isSuccessful()) {
+                return self::$resolvedWindowsPython = [$python, $flag];
+            }
+        }
+
+        return self::$resolvedWindowsPython = [$python];
     }
 }

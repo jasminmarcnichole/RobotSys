@@ -129,10 +129,7 @@ class WasteDatasetPreparationTest extends TestCase
         if ($python === null) {
             $this->markTestSkipped('Python is required for dataset preparation tests.');
         }
-        $command = [$python];
-        if (PHP_OS_FAMILY === 'Windows') {
-            $command[] = '-3.12';
-        }
+        $command = $this->pythonCommand($python);
         $process = new Process([...$command, resource_path('ml/prepare_waste.py'),
             '--annotations-file', $this->directory.'/annotations.json',
             '--licenses-file', $this->directory.'/licenses.json',
@@ -462,7 +459,7 @@ JAVASCRIPT;
         if ($python === null) {
             $this->markTestSkipped('Python is required for browser scoring tests.');
         }
-        $command = PHP_OS_FAMILY === 'Windows' ? [$python, '-3.12'] : [$python];
+        $command = $this->pythonCommand($python);
         $code = <<<'PYTHON'
 import copy, json, sys
 from pathlib import Path
@@ -1434,7 +1431,7 @@ PYTHON;
         if ($python === null) {
             $this->markTestSkipped('Python is required for training resume tests.');
         }
-        $command = PHP_OS_FAMILY === 'Windows' ? [$python, '-3.12'] : [$python];
+        $command = $this->pythonCommand($python);
         $code = <<<'PYTHON'
 import json, sys
 from pathlib import Path
@@ -1608,7 +1605,7 @@ PYTHON;
         if ($python === null) {
             $this->markTestSkipped('Python is required for primary-label validation tests.');
         }
-        $command = PHP_OS_FAMILY === 'Windows' ? [$python, '-3.12'] : [$python];
+        $command = $this->pythonCommand($python);
         $code = <<<'PYTHON'
 import copy, hashlib, sys
 from pathlib import Path
@@ -1675,7 +1672,7 @@ PYTHON;
         if ($python === null) {
             $this->markTestSkipped('Python is required for checkpoint selection tests.');
         }
-        $command = PHP_OS_FAMILY === 'Windows' ? [$python, '-3.12'] : [$python];
+        $command = $this->pythonCommand($python);
         $code = <<<'PYTHON'
 import argparse, csv, json, math, sys
 from pathlib import Path
@@ -2708,7 +2705,7 @@ PYTHON;
         if ($python === null) {
             $this->markTestSkipped('Python is required for export validation tests.');
         }
-        $command = PHP_OS_FAMILY === 'Windows' ? [$python, '-3.12'] : [$python];
+        $command = $this->pythonCommand($python);
         $code = <<<'PYTHON'
 import copy, sys, tempfile
 from pathlib import Path
@@ -2806,7 +2803,7 @@ PYTHON;
         if ($python === null) {
             $this->markTestSkipped('Python is required for TFLite evaluation tests.');
         }
-        $command = PHP_OS_FAMILY === 'Windows' ? [$python, '-3.12'] : [$python];
+        $command = $this->pythonCommand($python);
         $code = <<<'PYTHON'
 import json, sys
 from types import SimpleNamespace as Value
@@ -2987,7 +2984,7 @@ PYTHON;
         if ($python === null) {
             $this->markTestSkipped('Python is required for prediction comparison tests.');
         }
-        $command = PHP_OS_FAMILY === 'Windows' ? [$python, '-3.12'] : [$python];
+        $command = $this->pythonCommand($python);
         $code = <<<'PYTHON'
 import json, subprocess, sys, tempfile, xml.etree.ElementTree as ET
 from pathlib import Path
@@ -3267,7 +3264,7 @@ PYTHON;
         if ($python === null) {
             $this->markTestSkipped('Python is required for error analysis tests.');
         }
-        $command = PHP_OS_FAMILY === 'Windows' ? [$python, '-3.12'] : [$python];
+        $command = $this->pythonCommand($python);
         $code = <<<'PYTHON'
 import copy, sys
 sys.path.insert(0, sys.argv[1])
@@ -3360,7 +3357,7 @@ PYTHON;
         if ($python === null) {
             $this->markTestSkipped('Python is required for annotation audit tests.');
         }
-        $command = PHP_OS_FAMILY === 'Windows' ? [$python, '-3.12'] : [$python];
+        $command = $this->pythonCommand($python);
         $code = <<<'PYTHON'
 import copy, json, sys
 from pathlib import Path
@@ -3539,7 +3536,7 @@ PYTHON;
         if ($python === null) {
             $this->markTestSkipped('Python is required for confidence policy tests.');
         }
-        $command = PHP_OS_FAMILY === 'Windows' ? [$python, '-3.12'] : [$python];
+        $command = $this->pythonCommand($python);
         $code = <<<'PYTHON'
 import copy, sys
 sys.path.insert(0, sys.argv[1])
@@ -3624,7 +3621,7 @@ PYTHON;
         if ($python === null) {
             $this->markTestSkipped('Python is required for calibration command tests.');
         }
-        $command = PHP_OS_FAMILY === 'Windows' ? [$python, '-3.12'] : [$python];
+        $command = $this->pythonCommand($python);
         $code = <<<'PYTHON'
 import copy, json, sys
 from pathlib import Path
@@ -3884,7 +3881,7 @@ PYTHON;
         if ($python === null) {
             $this->markTestSkipped('Python is required for export validation tests.');
         }
-        $command = PHP_OS_FAMILY === 'Windows' ? [$python, '-3.12'] : [$python];
+        $command = $this->pythonCommand($python);
         $code = <<<'PYTHON'
 import copy, hashlib, io, json, sys
 from pathlib import Path
@@ -4141,7 +4138,7 @@ PYTHON;
         if ($python === null) {
             $this->markTestSkipped('Python is required for training command tests.');
         }
-        $command = PHP_OS_FAMILY === 'Windows' ? [$python, '-3.12'] : [$python];
+        $command = $this->pythonCommand($python);
         $code = <<<'PYTHON'
 import hashlib, json, shutil, sys
 from pathlib import Path
@@ -4290,7 +4287,7 @@ PYTHON;
         if ($python === null) {
             $this->markTestSkipped('Python is required for dataset preflight tests.');
         }
-        $command = PHP_OS_FAMILY === 'Windows' ? [$python, '-3.12'] : [$python];
+        $command = $this->pythonCommand($python);
         $process = new Process([...$command, resource_path('ml/train_waste.py'), '--check-dataset', '--dataset', $this->directory.'/dataset']);
         $process->setTimeout(30)->run();
 
@@ -4307,6 +4304,30 @@ PYTHON;
             ],
             'annotations' => array_map(fn (int $id): array => ['id' => $id, 'image_id' => 1, 'category_id' => $id, 'bbox' => [10, 10, 20, 30]], range(4, 8)),
         ];
+    }
+
+    private static ?array $resolvedWindowsPython = null;
+
+    /**
+     * @return list<string>
+     */
+    private function pythonCommand(string $python): array
+    {
+        if (PHP_OS_FAMILY !== 'Windows') {
+            return [$python];
+        }
+        if (self::$resolvedWindowsPython !== null) {
+            return self::$resolvedWindowsPython;
+        }
+        foreach (['-3.12', '-3.11', '-3.13', '-3.14'] as $flag) {
+            $probe = new Process([$python, $flag, '-c', 'import sys']);
+            $probe->run();
+            if ($probe->isSuccessful()) {
+                return self::$resolvedWindowsPython = [$python, $flag];
+            }
+        }
+
+        return self::$resolvedWindowsPython = [$python];
     }
 
     private function licenses(): array

@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Http\Requests\ResetRobotBinsRequest;
 use App\Http\Requests\SendRobotCommandRequest;
 use App\Http\Resources\RobotCommandResource;
 use App\Http\Resources\RobotTelemetryResource;
@@ -97,6 +98,46 @@ class MobileControllerController extends Controller
         return response()->json([
             'message' => 'Command '.$command->command.' queued for '.$command->robot_id.'.',
             'data' => new RobotCommandResource($command),
+        ], 201);
+    }
+
+    public function resetBins(ResetRobotBinsRequest $request): JsonResponse
+    {
+        abort_unless($request->user()?->is_admin, 403, 'Administrator access is required.');
+
+        $robotId = (string) $request->validated('robot_id');
+
+        $log = RobotLog::query()->getConnection()->transaction(function () use ($robotId): RobotLog {
+            $latest = RobotLog::query()
+                ->telemetry()
+                ->where('robot_id', $robotId)
+                ->latest()
+                ->orderByDesc('id')
+                ->lockForUpdate()
+                ->first();
+
+            return RobotLog::query()->create([
+                'robot_id' => $robotId,
+                'battery_level' => (float) ($latest?->battery_level ?? 0),
+                'movement_status' => 'Idle',
+                'detected_trash_count' => (int) ($latest?->detected_trash_count ?? 0),
+                'successful_pickup_count' => (int) ($latest?->successful_pickup_count ?? 0),
+                'failed_pickup_count' => (int) ($latest?->failed_pickup_count ?? 0),
+                'obstacle_count' => (int) ($latest?->obstacle_count ?? 0),
+                'operating_duration' => (int) ($latest?->operating_duration ?? 0),
+                'plastic_waste_count' => 0,
+                'general_waste_count' => 0,
+                'last_detected_trash_type' => $latest?->last_detected_trash_type,
+                'detection_source' => 'robot_sensor',
+                'plastic_bin_level' => 'Empty',
+                'general_bin_level' => 'Empty',
+                'remarks' => 'Bins emptied by mobile operator; waste counts and reference load reset to 0%.',
+            ]);
+        });
+
+        return response()->json([
+            'message' => 'Bins emptied — plastic waste, general waste, and reference load reset to 0%.',
+            'telemetry' => new RobotTelemetryResource($log),
         ], 201);
     }
 

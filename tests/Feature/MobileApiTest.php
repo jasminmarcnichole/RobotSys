@@ -6,6 +6,8 @@ use App\Models\RobotCommand;
 use App\Models\RobotLog;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Http;
 use Laravel\Sanctum\Sanctum;
 use Tests\TestCase;
 
@@ -92,5 +94,70 @@ class MobileApiTest extends TestCase
         $this->getJson(route('api.mobile.commands', ['robot_id' => 'ROBOT-001']))
             ->assertOk()
             ->assertJsonCount(2, 'data');
+    }
+
+    public function test_mobile_status_returns_pickup_metrics_and_bins_reset_empties_counts(): void
+    {
+        $admin = User::factory()->admin()->create();
+        Sanctum::actingAs($admin, ['mobile:control']);
+
+        RobotLog::factory()->create([
+            'robot_id' => 'ROBOT-001',
+            'movement_status' => 'Collecting',
+            'successful_pickup_count' => 3,
+            'failed_pickup_count' => 1,
+            'plastic_waste_count' => 5,
+            'general_waste_count' => 3,
+            'plastic_bin_level' => 'Medium',
+            'general_bin_level' => 'Low',
+            'detection_source' => null,
+            'created_at' => now(),
+        ]);
+
+        $this->getJson(route('api.mobile.status', ['robot_id' => 'ROBOT-001']))
+            ->assertOk()
+            ->assertJsonPath('telemetry.pickup_success_rate', 75)
+            ->assertJsonPath('telemetry.total_waste_count', 8)
+            ->assertJsonPath('telemetry.load_capacity_usage', 40)
+            ->assertJsonPath('telemetry.load_capacity_limit', 20);
+
+        $this->postJson(route('api.mobile.bins.reset'), [
+            'robot_id' => 'ROBOT-001',
+        ])
+            ->assertCreated()
+            ->assertJsonPath('telemetry.plastic_waste_count', 0)
+            ->assertJsonPath('telemetry.general_waste_count', 0)
+            ->assertJsonPath('telemetry.plastic_bin_level', 'Empty')
+            ->assertJsonPath('telemetry.general_bin_level', 'Empty')
+            ->assertJsonPath('telemetry.load_capacity_usage', 0)
+            ->assertJsonPath('telemetry.successful_pickup_count', 3)
+            ->assertJsonPath('telemetry.failed_pickup_count', 1);
+
+        $member = User::factory()->create(['is_admin' => false]);
+        Sanctum::actingAs($member, ['mobile:control']);
+
+        $this->postJson(route('api.mobile.bins.reset'), [
+            'robot_id' => 'ROBOT-001',
+        ])->assertForbidden();
+    }
+
+    public function test_mobile_camera_snapshot_proxies_valid_esp32_cam_jpeg(): void
+    {
+        config()->set('services.robot.camera_snapshot_url', 'http://192.168.4.2/capture');
+        $image = UploadedFile::fake()->image('frame.jpg', 320, 240)->getContent();
+
+        Http::fake([
+            'http://192.168.4.2/capture' => Http::response($image, 200, ['Content-Type' => 'image/jpeg']),
+        ]);
+
+        $this->getJson(route('api.mobile.camera.snapshot'))->assertUnauthorized();
+
+        $admin = User::factory()->admin()->create();
+        Sanctum::actingAs($admin, ['mobile:control']);
+
+        $response = $this->get(route('api.mobile.camera.snapshot'));
+        $response->assertOk();
+        $response->assertHeader('Content-Type', 'image/jpeg');
+        $response->assertContent($image);
     }
 }
