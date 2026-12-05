@@ -36,6 +36,47 @@ if (dashboard) {
     })();
     const isMixedContentDirect = window.location.protocol === 'https:' && robotControlBase.startsWith('http://');
 
+    const COMMAND_LABELS = {
+        START: 'Start Auto-Cleaning',
+        STOP: 'Stop Robot',
+        RESET: 'Manual Mode',
+        GRAB_PLASTIC: 'Grab -> Plastic Bin (Left)',
+        GRAB_GENERAL: 'Grab -> General Bin (Right)',
+        OPEN_GRIPPER: 'Open Gripper',
+        CLOSE_GRIPPER: 'Close Gripper',
+        HOME_ARM: 'Home Arm',
+    };
+
+    const formatCommandLabel = (code) => COMMAND_LABELS[code] ?? code;
+
+    function getStateTone(statusText) {
+        const lower = String(statusText ?? '').trim().toLowerCase();
+        if (['moving', 'running', 'active', 'started', 'start', 'collecting', 'detecting', 'camera detection'].includes(lower)) {
+            return 'success';
+        }
+        if (['stopped', 'stop', 'emergency stop'].includes(lower)) {
+            return 'danger';
+        }
+        if (['idle', 'reset', 'paused', 'manual mode'].includes(lower)) {
+            return 'warning';
+        }
+        return 'secondary';
+    }
+
+    function normalizeReportedState(statusText) {
+        const raw = String(statusText ?? '').trim();
+        if (!raw || ['no data', 'stopped', 'stop'].includes(raw.toLowerCase())) {
+            return 'Idle';
+        }
+        return raw;
+    }
+
+    function applyReportedStatePill(statusText) {
+        const label = normalizeReportedState(statusText);
+        const tone = getStateTone(label);
+        setPill(document.getElementById('command_reported_state'), tone, label);
+    }
+
     async function sendDirectRobotCmd(c) {
         if (isMixedContentDirect) {
             setText('directRobotStatus', 'Blocked on HTTPS (use Cloud Queue or APK)');
@@ -48,16 +89,13 @@ if (dashboard) {
                 cache: 'no-store',
                 signal: AbortSignal.timeout(3000),
             });
-            const txt = await res.text();
-            setText('directRobotStatus', txt || `Sent (${c})`);
-            if (c === 'A') {
-                setPill(document.getElementById('movement_status'), 'success', 'Autonomous Mode (Ultrasonic)');
-                setText('command_reported_state', 'Autonomous Mode (Ultrasonic)');
-            } else if (c === 'M' || c === 'S') {
-                setPill(document.getElementById('movement_status'), c === 'S' ? 'danger' : 'secondary', c === 'S' ? 'Stopped (Manual)' : 'Manual Mode');
-                setText('command_reported_state', c === 'S' ? 'Stopped (Manual)' : 'Manual Mode');
+            if (!res.ok) {
+                setText('directRobotStatus', `HTTP ${res.status} (${robotControlHost})`);
+                return null;
             }
-            return txt;
+            const txt = (await res.text()).trim();
+            setText('directRobotStatus', txt || `Sent (${c})`);
+            return txt || 'OK';
         } catch {
             setText('directRobotStatus', `Offline (${robotControlHost})`);
             return null;
@@ -86,9 +124,9 @@ if (dashboard) {
             } else {
                 setMessage(readiness, ready
                     ? (isMixedContentDirect
-                        ? 'Cloud telemetry connected. START, STOP, and RESET commands will queue through the server.'
-                        : `Direct Wi-Fi Control active (${robotControlHost}). START enables Autonomous Ultrasonic Mode; STOP halts immediately.`)
-                    : 'Waiting for recent robot telemetry. START and RESET are unavailable; STOP can still be queued.',
+                        ? 'Cloud telemetry connected. Auto-Cleaning and Stop commands will queue through the server.'
+                        : `Direct Wi-Fi Control active (${robotControlHost}). Auto-Cleaning starts autonomous collection; Stop halts immediately.`)
+                    : 'Waiting for recent robot telemetry. Auto-Cleaning is unavailable; Stop can still be queued.',
                 ready ? 'success' : 'warning');
             }
         }
@@ -103,17 +141,14 @@ if (dashboard) {
     function updateTelemetry(data) {
         controlTelemetry = data;
         updateCommandControls();
-        const status = data?.movement_status ?? 'No data';
-        const active = ['moving', 'running', 'active', 'started', 'start', 'collecting', 'detecting'].includes(status.toLowerCase());
-        const stopped = ['stopped', 'stop', 'emergency stop'].includes(status.toLowerCase());
-        setPill(document.getElementById('movement_status'), active ? 'success' : stopped ? 'danger' : 'secondary', status);
+        const status = normalizeReportedState(data?.movement_status);
+        applyReportedStatePill(status);
         const age = data?.created_at ? Date.now() - Date.parse(data.created_at) : Infinity;
         const fresh = Number.isFinite(age) && age < 15000;
         setPill(document.getElementById('connection_status'), navigator.onLine === false ? 'warning' : 'success', navigator.onLine === false ? 'Browser Offline' : 'Server Ready');
         setText('wireless_status', !data ? 'No telemetry' : fresh ? 'Connected' : 'No recent signal');
         setText('last_updated', data?.created_at ? new Date(data.created_at).toLocaleString() : 'Not received');
-        setText('command_reported_state', data?.movement_status ?? 'No data');
-        setText('command_last_updated', data?.created_at ? new Date(data.created_at).toLocaleString() : 'Not received');
+        setText('command_last_updated', data?.updated_at ? new Date(data.updated_at).toLocaleString() : (data?.created_at ? new Date(data.created_at).toLocaleString() : 'Not received'));
         const battery = percent(data?.battery_level);
         setText('battery_level', data ? battery : '--');
         progress('battery_bar', battery);
@@ -130,13 +165,30 @@ if (dashboard) {
         setText('operating_duration', data ? duration(data.operating_duration) : '--');
         const attempts = count(data?.successful_pickup_count) + count(data?.failed_pickup_count);
         const success = attempts ? percent(count(data.successful_pickup_count) / attempts * 100) : null;
-        const total = count(data?.plastic_waste_count) + count(data?.general_waste_count);
+        const plasticTotal = count(data?.plastic_waste_count);
+        const generalTotal = count(data?.general_waste_count);
+        const total = plasticTotal + generalTotal;
         const capacity = count(dashboard.loadCapacityLimit);
         const load = capacity ? percent(total / capacity * 100) : 0;
         setText('success_rate', success);
         setText('total_waste_count', data ? total : '--');
         setText('load_capacity_label', `${load}%`);
         progress('load_capacity_bar', load);
+        setText('daily_bin_plastic_count', `${plasticTotal} / 10`);
+        setText('daily_bin_general_count', `${generalTotal} / 10`);
+        setText('daily_bin_capacity_label', `${total} / ${capacity} items (${load}%)`);
+        const dailyBinLabel = document.getElementById('daily_bin_capacity_label');
+        if (dailyBinLabel) {
+            const labelTone = load >= 90
+                ? 'bg-red-50 text-red-800 ring-red-200'
+                : (load >= 70 ? 'bg-amber-50 text-amber-900 ring-amber-200' : 'bg-emerald-50 text-emerald-900 ring-emerald-200');
+            dailyBinLabel.className = `inline-flex items-center rounded-full px-3.5 py-1 text-sm font-bold tabular-nums ring-1 ring-inset sm:text-base ${labelTone}`;
+        }
+        progress('daily_bin_capacity_bar', load);
+        const dailyBinBar = document.getElementById('daily_bin_capacity_bar');
+        if (dailyBinBar) {
+            dailyBinBar.className = `progress-fill ${load >= 90 ? 'bg-red-600' : load >= 70 ? 'bg-amber-500' : 'bg-emerald-600'}`;
+        }
         setText('evaluation_collection_success', success);
         setText('evaluation_battery_endurance', data ? battery : '--');
         setText('evaluation_load_capacity', data ? load : '--');
@@ -163,7 +215,7 @@ if (dashboard) {
         if (!commands.length) {
             const empty = document.createElement('p');
             empty.className = 'empty-state';
-            empty.textContent = 'No commands have been queued yet.';
+            empty.textContent = 'No commands have been sent yet.';
             commandHistory.replaceChildren(empty);
             return;
         }
@@ -173,11 +225,17 @@ if (dashboard) {
             const content = document.createElement('div');
             const title = document.createElement('p');
             title.className = 'text-sm font-semibold text-zinc-900';
-            title.textContent = command.command;
+            title.textContent = formatCommandLabel(command.command);
             const meta = document.createElement('p');
-            meta.className = 'mt-1 text-xs text-zinc-500';
+            meta.className = 'mt-0.5 text-xs text-zinc-500';
             meta.textContent = new Date(command.created_at).toLocaleTimeString();
             const badge = document.createElement('span');
+            const dot = document.createElement('span');
+            dot.className = 'size-1.5 shrink-0 rounded-full bg-current';
+            dot.setAttribute('aria-hidden', 'true');
+            const labelEl = document.createElement('span');
+            labelEl.dataset.statusLabel = '';
+            badge.append(dot, labelEl);
             const normalizedStatus = String(command.status ?? '').toLowerCase();
             const badgeTone = ['completed', 'received', 'executed', 'acknowledged'].includes(normalizedStatus)
                 ? 'success'
@@ -186,7 +244,8 @@ if (dashboard) {
                     : ['pending', 'queued'].includes(normalizedStatus)
                         ? 'warning'
                         : 'secondary';
-            setPill(badge, badgeTone, command.status);
+            const displayStatus = normalizedStatus ? normalizedStatus.charAt(0).toUpperCase() + normalizedStatus.slice(1) : 'Unknown';
+            setPill(badge, badgeTone, displayStatus);
             content.append(title, meta);
             row.append(content, badge);
             return row;
@@ -244,6 +303,30 @@ if (dashboard) {
         }
     }
 
+    async function recordCommandExecution(command, { executed = false, failed = false } = {}) {
+        if (!dashboard.urls?.command) {
+            return null;
+        }
+        try {
+            const payload = { robot_id: dashboard.robotId, command };
+            if (executed) {
+                payload.executed = true;
+            } else if (failed) {
+                payload.failed = true;
+            }
+            const result = await requestJson(dashboard.urls.command, {
+                method: 'POST',
+                body: JSON.stringify(payload),
+            });
+            if (result?.telemetry) {
+                updateTelemetry(result.telemetry);
+            }
+            return result;
+        } catch {
+            return null;
+        }
+    }
+
     async function sendCommand(command) {
         if (dashboard.controlApp && command !== 'STOP' && !robotReady()) {
             updateCommandControls();
@@ -253,29 +336,33 @@ if (dashboard) {
         if (pendingCommands.has(command) || (pendingCommands.size && command !== 'STOP')) {
             return;
         }
-        if (command === 'RESET' && !window.confirm(`Reset ${dashboard.robotId} to Manual Mode?`)) {
-            return;
-        }
         pendingCommands.add(command);
         updateCommandControls();
-        setMessage(commandMessage, `Sending ${command}...`);
+        const friendly = formatCommandLabel(command);
+        setMessage(commandMessage, `Sending ${friendly}...`);
         try {
-            // Map START -> Autonomous Ultrasonic Mode ('A'), STOP -> Stop ('S'), RESET -> Manual Mode ('M')
+            // Map START -> Autonomous Patrol ('A'), STOP -> Stop ('S'), RESET -> Manual Mode ('M')
             const directCode = command === 'START' ? 'A' : (command === 'STOP' ? 'S' : 'M');
             const espResponse = await sendDirectRobotCmd(directCode);
+            const executed = Boolean(espResponse);
+            const failed = !executed && !isMixedContentDirect;
 
-            const result = await requestJson(dashboard.urls.command, {
-                method: 'POST', body: JSON.stringify({ robot_id: dashboard.robotId, command }),
-            }).catch(() => null);
+            window.dispatchEvent(new CustomEvent('robot:mode-command', {
+                detail: { command, executed },
+            }));
 
-            if (espResponse) {
-                setMessage(commandMessage, `${command} sent to Main ESP32 (${robotControlHost}): ${espResponse}`, 'success');
+            const result = await recordCommandExecution(command, { executed, failed });
+
+            if (executed) {
+                const stateLabel = command === 'START' ? 'Collecting' : 'Idle';
+                applyReportedStatePill(stateLabel);
+                setMessage(commandMessage, `${friendly} executed — robot state is now ${stateLabel}.`, 'success');
+            } else if (!isMixedContentDirect) {
+                setMessage(commandMessage, `Could not reach Main ESP32 (${robotControlHost}) — ${friendly} marked as failed.`, 'danger');
             } else if (result?.success) {
-                setMessage(commandMessage, isMixedContentDirect
-                    ? `${command} queued in cloud database (direct local Wi-Fi requires HTTP or the Android APK).`
-                    : `${command} queued in database (Main ESP32 ${robotControlHost} unreachable).`, 'warning');
+                setMessage(commandMessage, `${friendly} queued in cloud database (direct local Wi-Fi requires HTTP or the Android APK).`, 'warning');
             } else {
-                throw new Error(`Could not reach Main ESP32 (${robotControlHost}) or queue command.`);
+                throw new Error(`Could not reach Main ESP32 (${robotControlHost}) or record command.`);
             }
             refresh();
         } catch (error) {
@@ -321,12 +408,32 @@ if (dashboard) {
         btn.addEventListener('lostpointercapture', stopDrive);
     });
     document.querySelectorAll('[data-direct-cmd]').forEach((btn) => {
-        btn.addEventListener('click', () => sendDirectRobotCmd(btn.dataset.directCmd));
+        btn.addEventListener('click', async () => {
+            const cmdCode = btn.dataset.directCmd;
+            const logCmd = btn.dataset.logCommand;
+            const espResponse = await sendDirectRobotCmd(cmdCode);
+            if (logCmd) {
+                const executed = Boolean(espResponse);
+                const failed = !executed && !isMixedContentDirect;
+                const friendly = formatCommandLabel(logCmd);
+                await recordCommandExecution(logCmd, { executed, failed });
+                setMessage(
+                    commandMessage,
+                    executed
+                        ? `${friendly} executed on robot.`
+                        : `Could not reach Main ESP32 (${robotControlHost}) — ${friendly} failed.`,
+                    executed ? 'success' : 'danger'
+                );
+                refresh();
+            }
+        });
     });
 
     // 6-DOF Arm Live Servo Angle & Pose Calibration Controls (192.168.4.1)
     const servoRanges = [0, 1, 2, 3, 4, 5].map((ch) => document.querySelector(`[data-servo-range="${ch}"]`));
     const speedSelect = document.getElementById('armServoSpeedSelect');
+    const aimSpanRange = document.getElementById('armAimSpanRange');
+    const flatRollRange = document.getElementById('armFlatRollRange');
     const hasArmCalibration = servoRanges.some(Boolean);
     const STORAGE_KEY = 'robotSys_armPoses_v4';
     const LEGACY_STORAGE_KEY = 'robotSys_armPoses_v3';
@@ -334,11 +441,13 @@ if (dashboard) {
         home: [110, 90, 90, 90, 90, 40],
         front: [110, 135, 90, 90, 90, 40],
         shovel: [110, 135, 90, 90, 90, 40],
-        plastic: [135, 45, 50, 60, 90, 130],
-        general: [85, 45, 50, 60, 90, 130],
+        plastic: [135, 45, 50, 60, 90, 180],
+        general: [85, 45, 50, 60, 90, 180],
         gripperOpen: 40,
-        gripperClosed: 130,
+        gripperClosed: 180,
         stepDelay: 30,
+        aimSpanDeg: 35,
+        flatRollAngle: 180,
     });
 
     const loadSavedArmPoses = () => {
@@ -372,6 +481,8 @@ if (dashboard) {
                 if (Number.isFinite(parsed.gripperOpen)) poses.gripperOpen = Number(parsed.gripperOpen);
                 if (Number.isFinite(parsed.gripperClosed)) poses.gripperClosed = Number(parsed.gripperClosed);
                 if (Number.isFinite(parsed.stepDelay)) poses.stepDelay = Number(parsed.stepDelay);
+                if (Number.isFinite(parsed.aimSpanDeg)) poses.aimSpanDeg = Math.max(10, Math.min(60, Number(parsed.aimSpanDeg)));
+                if (Number.isFinite(parsed.flatRollAngle)) poses.flatRollAngle = Math.max(90, Math.min(180, Number(parsed.flatRollAngle)));
             }
         } catch {
             // Ignore localStorage parse errors
@@ -382,15 +493,65 @@ if (dashboard) {
     let savedPoses = loadSavedArmPoses();
     dashboard.armPoses = savedPoses;
 
+    const persistLocalPoses = () => {
+        dashboard.armPoses = savedPoses;
+        try {
+            localStorage.setItem(STORAGE_KEY, JSON.stringify(savedPoses));
+        } catch {
+            // Ignore localStorage write errors
+        }
+    };
+
+    const mergeEspArmConfig = (cfg) => {
+        if (!cfg?.ok) {
+            return false;
+        }
+        if (Array.isArray(cfg.home) && cfg.home.length === 6) {
+            savedPoses.home = cfg.home.map(Number);
+        }
+        if (Array.isArray(cfg.front) && cfg.front.length === 6) {
+            savedPoses.front = cfg.front.map(Number);
+        }
+        if (Array.isArray(cfg.shovel) && cfg.shovel.length === 6) {
+            savedPoses.shovel = cfg.shovel.map(Number);
+        } else {
+            savedPoses.shovel = [...savedPoses.front];
+        }
+        if (Array.isArray(cfg.plastic) && cfg.plastic.length === 6) {
+            savedPoses.plastic = cfg.plastic.map(Number);
+        } else if (Array.isArray(cfg.rear) && cfg.rear.length === 6) {
+            savedPoses.plastic = cfg.rear.map(Number);
+        }
+        if (Array.isArray(cfg.general) && cfg.general.length === 6) {
+            savedPoses.general = cfg.general.map(Number);
+        }
+        if (Number.isFinite(cfg.gripperOpen)) savedPoses.gripperOpen = Number(cfg.gripperOpen);
+        if (Number.isFinite(cfg.gripperClosed)) savedPoses.gripperClosed = Number(cfg.gripperClosed);
+        if (Number.isFinite(cfg.stepDelay)) savedPoses.stepDelay = Number(cfg.stepDelay);
+        if (Number.isFinite(cfg.aimSpan)) savedPoses.aimSpanDeg = Math.max(10, Math.min(60, Number(cfg.aimSpan)));
+        if (Number.isFinite(cfg.flatRoll)) savedPoses.flatRollAngle = Math.max(90, Math.min(180, Number(cfg.flatRoll)));
+        persistLocalPoses();
+        return true;
+    };
+
+    // Keep Camera tab arm poses synced with ESP32 Flash even when Commands calibration sliders aren't mounted
+    if (!hasArmCalibration && !isMixedContentDirect && document.getElementById('cameraFeed')) {
+        fetch(`${robotControlBase}/arm/config`, {
+            method: 'GET',
+            mode: 'cors',
+            cache: 'no-store',
+            signal: globalThis.AbortSignal?.timeout?.(1800),
+        })
+            .then((res) => (res.ok ? res.json() : null))
+            .then((cfg) => {
+                if (cfg) {
+                    mergeEspArmConfig(cfg);
+                }
+            })
+            .catch(() => null);
+    }
+
     if (hasArmCalibration) {
-        const persistLocalPoses = () => {
-            dashboard.armPoses = savedPoses;
-            try {
-                localStorage.setItem(STORAGE_KEY, JSON.stringify(savedPoses));
-            } catch {
-                // Ignore localStorage write errors
-            }
-        };
 
         const setSlidersTo = (angles) => {
             if (!Array.isArray(angles)) {
@@ -413,9 +574,17 @@ if (dashboard) {
             if (speedSelect) {
                 speedSelect.value = String(savedPoses.stepDelay);
             }
+            if (aimSpanRange) {
+                aimSpanRange.value = String(savedPoses.aimSpanDeg);
+            }
+            setText('armAimSpanValue', `±${savedPoses.aimSpanDeg}°`);
+            if (flatRollRange) {
+                flatRollRange.value = String(savedPoses.flatRollAngle);
+            }
+            setText('armFlatRollValue', `${savedPoses.flatRollAngle}°`);
             setText(
                 'armSavedPosesSummary',
-                `Saved -> Home [${savedPoses.home.join(', ')}] | Front [${savedPoses.front.join(', ')}] | Shovel [${savedPoses.shovel.join(', ')}] | Plastic Left [${savedPoses.plastic.join(', ')}] | General Right [${savedPoses.general.join(', ')}] | Grip ${savedPoses.gripperOpen}°/${savedPoses.gripperClosed}° | Speed ${savedPoses.stepDelay} ms`
+                `Saved -> Home [${savedPoses.home.join(', ')}] | Front [${savedPoses.front.join(', ')}] | Shovel [${savedPoses.shovel.join(', ')}] | Plastic Left [${savedPoses.plastic.join(', ')}] | General Right [${savedPoses.general.join(', ')}] | Grip ${savedPoses.gripperOpen}°/${savedPoses.gripperClosed}° | Aim ±${savedPoses.aimSpanDeg}° | Flat Roll ${savedPoses.flatRollAngle}° | Speed ${savedPoses.stepDelay} ms`
             );
         };
 
@@ -430,29 +599,7 @@ if (dashboard) {
                 setSlidersTo(cfg.current);
             }
             if (!preferLocalPoses) {
-                if (Array.isArray(cfg.home) && cfg.home.length === 6) {
-                    savedPoses.home = cfg.home.map(Number);
-                }
-                if (Array.isArray(cfg.front) && cfg.front.length === 6) {
-                    savedPoses.front = cfg.front.map(Number);
-                }
-                if (Array.isArray(cfg.shovel) && cfg.shovel.length === 6) {
-                    savedPoses.shovel = cfg.shovel.map(Number);
-                } else {
-                    savedPoses.shovel = [...savedPoses.front];
-                }
-                if (Array.isArray(cfg.plastic) && cfg.plastic.length === 6) {
-                    savedPoses.plastic = cfg.plastic.map(Number);
-                } else if (Array.isArray(cfg.rear) && cfg.rear.length === 6) {
-                    savedPoses.plastic = cfg.rear.map(Number);
-                }
-                if (Array.isArray(cfg.general) && cfg.general.length === 6) {
-                    savedPoses.general = cfg.general.map(Number);
-                }
-                if (Number.isFinite(cfg.gripperOpen)) savedPoses.gripperOpen = Number(cfg.gripperOpen);
-                if (Number.isFinite(cfg.gripperClosed)) savedPoses.gripperClosed = Number(cfg.gripperClosed);
-                if (Number.isFinite(cfg.stepDelay)) savedPoses.stepDelay = Number(cfg.stepDelay);
-                persistLocalPoses();
+                mergeEspArmConfig(cfg);
             }
             updateSummaryText();
         };
@@ -563,6 +710,34 @@ if (dashboard) {
                 updateSliders: false,
                 preferLocalPoses: true,
             });
+        });
+
+        const syncDynamicSettings = (statusText) => {
+            persistLocalPoses();
+            updateSummaryText();
+            fetchArmEndpoint(
+                `/arm/dynamic?aimSpan=${encodeURIComponent(savedPoses.aimSpanDeg)}&flatRoll=${encodeURIComponent(savedPoses.flatRollAngle)}`,
+                statusText,
+                { updateSliders: false, preferLocalPoses: true }
+            );
+        };
+
+        aimSpanRange?.addEventListener('input', () => {
+            savedPoses.aimSpanDeg = Math.max(10, Math.min(60, Math.round(Number(aimSpanRange.value) || 30)));
+            setText('armAimSpanValue', `±${savedPoses.aimSpanDeg}°`);
+        });
+        aimSpanRange?.addEventListener('change', () => {
+            savedPoses.aimSpanDeg = Math.max(10, Math.min(60, Math.round(Number(aimSpanRange.value) || 30)));
+            syncDynamicSettings(`Saving Aim Span (±${savedPoses.aimSpanDeg}°)...`);
+        });
+
+        flatRollRange?.addEventListener('input', () => {
+            savedPoses.flatRollAngle = Math.max(90, Math.min(180, Math.round(Number(flatRollRange.value) || 180)));
+            setText('armFlatRollValue', `${savedPoses.flatRollAngle}°`);
+        });
+        flatRollRange?.addEventListener('change', () => {
+            savedPoses.flatRollAngle = Math.max(90, Math.min(180, Math.round(Number(flatRollRange.value) || 180)));
+            syncDynamicSettings(`Saving Flat Wrist Roll (${savedPoses.flatRollAngle}° R)...`);
         });
 
         document.querySelectorAll('[data-arm-preview]').forEach((btn) => {

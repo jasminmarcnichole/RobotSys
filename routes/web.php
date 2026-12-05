@@ -69,6 +69,10 @@ Route::middleware(['auth', 'can:access-admin'])
                     ->defaults('page', 'commands')
                     ->name('robot.dashboard.commands');
 
+                Route::get('/dashboard/advanced', 'index')
+                    ->defaults('page', 'advanced')
+                    ->name('robot.dashboard.advanced');
+
                 Route::get('/dashboard/logs', 'index')
                     ->defaults('page', 'logs')
                     ->name('robot.dashboard.logs');

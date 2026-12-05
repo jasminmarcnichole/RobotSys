@@ -1,5 +1,8 @@
 @php
-    $latestStatus = $latestLog?->movement_status ?? 'No Data';
+    $rawStatus = trim((string) ($latestLog?->movement_status ?? ''));
+    $latestStatus = ($rawStatus === '' || in_array(strtolower($rawStatus), ['no data', 'stopped', 'stop'], true))
+        ? 'Idle'
+        : $rawStatus;
     $batteryLevel = (float) ($latestLog?->battery_level ?? 0);
     $successfulPickups = (int) ($latestLog?->successful_pickup_count ?? 0);
     $failedPickups = (int) ($latestLog?->failed_pickup_count ?? 0);
@@ -18,11 +21,11 @@
     $loadCapacityLimit = 20;
     $loadCapacityUsage = (int) min(100, round(($totalWasteCount / $loadCapacityLimit) * 100));
     $wirelessStatus = $latestLog ? 'Telemetry received' : 'Awaiting robot data';
-    $lastUpdated = $latestLog?->created_at?->format('M d, Y h:i A') ?? 'Waiting for first log';
+    $lastUpdated = $latestLog?->updated_at?->format('M d, Y h:i A') ?? $latestLog?->created_at?->format('M d, Y h:i A') ?? 'Waiting for first log';
     $statusTone = match (strtolower($latestStatus)) {
         'moving', 'running', 'active', 'started', 'start', 'collecting', 'detecting', 'camera detection' => 'success',
         'stopped', 'stop', 'emergency stop' => 'danger',
-        'idle', 'reset', 'paused' => 'warning',
+        'idle', 'reset', 'paused', 'manual mode' => 'warning',
         default => 'secondary',
     };
     $statusToneClass = match ($statusTone) {

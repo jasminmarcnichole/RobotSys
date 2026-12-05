@@ -19,7 +19,18 @@ class SendRobotCommandRequest extends FormRequest
     {
         return [
             'robot_id' => 'nullable|string|max:50',
-            'command' => ['required', 'string', Rule::in(['START', 'STOP', 'RESET'])],
+            'command' => ['required', 'string', Rule::in([
+                'START',
+                'STOP',
+                'RESET',
+                'GRAB_PLASTIC',
+                'GRAB_GENERAL',
+                'OPEN_GRIPPER',
+                'CLOSE_GRIPPER',
+                'HOME_ARM',
+            ])],
+            'executed' => 'nullable|boolean',
+            'failed' => 'nullable|boolean',
         ];
     }
 

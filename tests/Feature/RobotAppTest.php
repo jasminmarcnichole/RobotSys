@@ -225,4 +225,184 @@ class RobotAppTest extends TestCase
             URL::forceScheme(null);
         }
     }
+
+    public function test_executed_direct_commands_record_executed_status_and_update_reported_state_without_spamming_logs(): void
+    {
+        config(['services.robot.control_url' => null]);
+        $admin = User::factory()->admin()->create();
+        $log = RobotLog::factory()->create([
+            'robot_id' => 'ROBOT-001',
+            'movement_status' => 'Idle',
+            'battery_level' => 84,
+            'detection_source' => 'robot_sensor',
+        ]);
+        $stalePending = RobotCommand::create([
+            'robot_id' => 'ROBOT-001',
+            'command' => 'START',
+            'status' => 'pending',
+            'expires_at' => now()->addSeconds(5),
+        ]);
+
+        $this->actingAs($admin)->postJson(route('dashboard.robot.control'), [
+            'robot_id' => 'ROBOT-001',
+            'command' => 'START',
+            'executed' => true,
+        ])->assertOk()
+            ->assertJsonPath('data.status', 'executed')
+            ->assertJsonPath('data.expires_at', null)
+            ->assertJsonPath('telemetry.movement_status', 'Collecting');
+
+        $this->assertSame('cancelled', $stalePending->fresh()->status);
+        $this->assertSame('Collecting', $log->fresh()->movement_status);
+        $this->assertDatabaseCount('robot_logs', 1);
+
+        $this->actingAs($admin)->postJson(route('dashboard.robot.control'), [
+            'robot_id' => 'ROBOT-001',
+            'command' => 'STOP',
+            'executed' => true,
+        ])->assertOk()
+            ->assertJsonPath('data.status', 'executed')
+            ->assertJsonPath('telemetry.movement_status', 'Idle');
+
+        $this->assertSame('Idle', $log->fresh()->movement_status);
+        $this->assertDatabaseCount('robot_logs', 1);
+
+        $this->actingAs($admin)->postJson(route('dashboard.robot.control'), [
+            'robot_id' => 'ROBOT-001',
+            'command' => 'RESET',
+            'executed' => true,
+        ])->assertOk()
+            ->assertJsonPath('data.status', 'executed')
+            ->assertJsonPath('telemetry.movement_status', 'Idle');
+
+        $this->assertSame('Idle', $log->fresh()->movement_status);
+        $this->assertDatabaseCount('robot_logs', 1);
+
+        $this->actingAs($admin)->postJson(route('dashboard.robot.control'), [
+            'robot_id' => 'ROBOT-001',
+            'command' => 'GRAB_PLASTIC',
+            'executed' => true,
+        ])->assertOk()
+            ->assertJsonPath('data.status', 'executed')
+            ->assertJsonPath('telemetry.movement_status', 'Collecting');
+
+        $this->actingAs($admin)->postJson(route('dashboard.robot.control'), [
+            'robot_id' => 'ROBOT-001',
+            'command' => 'HOME_ARM',
+            'executed' => true,
+        ])->assertOk()
+            ->assertJsonPath('data.status', 'executed')
+            ->assertJsonPath('telemetry', null);
+
+        $this->assertSame('Collecting', $log->fresh()->movement_status);
+        $this->assertDatabaseCount('robot_logs', 1);
+
+        $this->actingAs($admin)->postJson(route('dashboard.robot.control'), [
+            'robot_id' => 'ROBOT-009',
+            'command' => 'STOP',
+            'executed' => true,
+        ])->assertOk()
+            ->assertJsonPath('data.status', 'executed')
+            ->assertJsonPath('telemetry.movement_status', 'Idle');
+
+        $this->assertDatabaseHas('robot_logs', [
+            'robot_id' => 'ROBOT-009',
+            'movement_status' => 'Idle',
+        ]);
+    }
+
+    public function test_failed_direct_commands_are_recorded_as_failed_without_changing_reported_state(): void
+    {
+        config(['services.robot.control_url' => null]);
+        $admin = User::factory()->admin()->create();
+        $log = RobotLog::factory()->create([
+            'robot_id' => 'ROBOT-001',
+            'movement_status' => 'Idle',
+            'detection_source' => 'robot_sensor',
+        ]);
+
+        $this->actingAs($admin)->postJson(route('dashboard.robot.control'), [
+            'robot_id' => 'ROBOT-001',
+            'command' => 'START',
+            'failed' => true,
+        ])->assertOk()
+            ->assertJsonPath('data.status', 'failed')
+            ->assertJsonPath('data.expires_at', null)
+            ->assertJsonPath('telemetry', null);
+
+        $this->assertSame('Idle', $log->fresh()->movement_status);
+    }
+
+    public function test_revamped_control_command_panel_unifies_buttons_and_highlights_reported_state_pill(): void
+    {
+        $admin = User::factory()->admin()->create();
+
+        $this->actingAs($admin)->get(route('robot.dashboard.control', ['robot_id' => 'ROBOT-001']))
+            ->assertOk()
+            ->assertSee('id="command_reported_state" class="status-badge bg-amber-50 text-amber-800 ring-amber-200"', false)
+            ->assertSee('<span data-status-label>Idle</span>', false)
+            ->assertDontSee('id="movement_status"', false)
+            ->assertDontSee('Switch to Manual Mode')
+            ->assertDontSee('Park Arm (Home)');
+
+        $log = RobotLog::factory()->create([
+            'robot_id' => 'ROBOT-001',
+            'movement_status' => 'Collecting',
+            'plastic_waste_count' => 4,
+            'general_waste_count' => 3,
+            'detection_source' => 'robot_sensor',
+        ]);
+
+        $response = $this->actingAs($admin)->get(route('robot.dashboard.control', ['robot_id' => 'ROBOT-001']));
+        $html = $response->assertOk()
+            ->assertSee('id="command_reported_state" class="status-badge bg-emerald-50 text-emerald-700 ring-emerald-200"', false)
+            ->assertSee('data-pill-size="lg"', false)
+            ->assertSee('Daily Operation')
+            ->assertSee('Start Auto-Cleaning')
+            ->assertSee('STOP ROBOT')
+            ->assertSee('Bin Trash Capacity')
+            ->assertSee('7 / 20 items (35%)')
+            ->assertSee('id="daily_bin_capacity_bar"', false)
+            ->assertSee('id="daily_bin_plastic_pill"', false)
+            ->assertSee('id="daily_bin_general_pill"', false)
+            ->assertSee('4 / 10')
+            ->assertSee('3 / 10')
+            ->assertSee('This version supports Auto-Cleaning and Stop.')
+            ->assertDontSee('START, STOP, and RESET')
+            ->assertSee('YOLO26n Waste (6-Class)')
+            ->assertDontSee('7-Class')
+            ->assertDontSee('Recent Commands')
+            ->assertDontSee('id="commandHistory"', false)
+            ->assertDontSee('AUTO SENSOR ON (A)')
+            ->assertDontSee('MANUAL MODE (M)')
+            ->getContent();
+
+        $this->assertSame(1, substr_count($html, 'id="quickStartAutoCleanButton"'));
+        $this->assertSame(1, substr_count($html, 'id="quickStopRobotButton"'));
+
+        $dailyPos = strpos($html, 'id="daily-operation"');
+        $readinessPos = strpos($html, 'data-control-readiness');
+        $binBarPos = strpos($html, 'id="daily_bin_capacity_bar"');
+        $plasticPillPos = strpos($html, 'id="daily_bin_plastic_pill"');
+        $generalPillPos = strpos($html, 'id="daily_bin_general_pill"');
+        $cameraPos = strpos($html, 'id="camera"');
+        $reviewPos = strpos($html, 'id="detection-review-heading"');
+        $commandsPos = strpos($html, 'id="commands"');
+
+        $this->assertIsInt($dailyPos);
+        $this->assertIsInt($readinessPos);
+        $this->assertIsInt($binBarPos);
+        $this->assertIsInt($plasticPillPos);
+        $this->assertIsInt($generalPillPos);
+        $this->assertIsInt($cameraPos);
+        $this->assertIsInt($reviewPos);
+        $this->assertIsInt($commandsPos);
+        $this->assertTrue($dailyPos < $readinessPos && $readinessPos < $binBarPos && $binBarPos < $plasticPillPos && $plasticPillPos < $generalPillPos && $generalPillPos < $cameraPos && $cameraPos < $reviewPos && $reviewPos < $commandsPos);
+
+        $log->update(['movement_status' => 'Idle']);
+        $this->actingAs($admin)->get(route('robot.dashboard.control', ['robot_id' => 'ROBOT-001']))
+            ->assertOk()
+            ->assertSee('id="command_reported_state" class="status-badge bg-amber-50 text-amber-800 ring-amber-200"', false)
+            ->assertSee('<span data-status-label>Idle</span>', false);
+    }
 }

@@ -160,6 +160,10 @@
         overflow-wrap: anywhere;
     }
 
+    .status-badge[data-pill-size='lg'] {
+        @apply min-h-8 gap-2 px-3.5 py-1.5 text-sm font-semibold;
+    }
+
     #movement_status {
         max-width: 14rem;
         overflow-wrap: anywhere;
@@ -528,7 +532,7 @@
         @apply flex flex-wrap items-center gap-3;
     }
 
-    .control-workspace #commands, .control-workspace #camera {
+    .control-workspace #daily-operation, .control-workspace #commands, .control-workspace #camera {
         scroll-margin-top: 6rem;
     }
 

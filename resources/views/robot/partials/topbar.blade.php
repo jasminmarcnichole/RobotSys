@@ -8,7 +8,9 @@
         'dataset-labeler' => 'scan-line',
         'commands' => 'command',
         'logs' => 'clipboard-list',
+        'advanced' => 'settings-2',
     ];
+    $hiddenSidebarPages = ['camera', 'commands', 'camera-settings', 'dataset-capture', 'dataset-labeler'];
 @endphp
 
 <aside class="app-sidebar" aria-label="Sidebar">
@@ -19,8 +21,12 @@
     <nav class="flex flex-col gap-1 px-3 py-5" aria-label="Dashboard pages">
         <p class="px-3 pb-2 text-[11px] font-semibold tracking-wider text-zinc-400 uppercase">Workspace</p>
         @foreach ($dashboardPages as $pageKey => $page)
-            @continue(in_array($pageKey, ['camera', 'commands', 'dataset-labeler'], true))
-            <a href="{{ route($page['route'], ['robot_id' => $robotId]) }}" class="nav-link {{ $activePage === $pageKey ? 'is-active' : '' }}" @if ($activePage === $pageKey) aria-current="page" @endif>
+            @continue(in_array($pageKey, $hiddenSidebarPages, true))
+            @php
+                $isActiveNav = $activePage === $pageKey
+                    || ($pageKey === 'advanced' && in_array($activePage, ['camera-settings', 'dataset-capture', 'dataset-labeler', 'commands'], true));
+            @endphp
+            <a href="{{ route($page['route'], ['robot_id' => $robotId]) }}" class="nav-link {{ $isActiveNav ? 'is-active' : '' }}" @if ($isActiveNav) aria-current="page" @endif>
                 <img src="{{ asset('icons/'.($navigationIcons[$pageKey] ?? 'activity').'.svg') }}" class="size-4 shrink-0 opacity-75" alt="" aria-hidden="true">
                 <span>{{ $page['label'] }}</span>
             </a>
@@ -50,8 +56,12 @@
                     <span>RobotSys</span>
                 </a>
                 @foreach ($dashboardPages as $pageKey => $page)
-                    @continue(in_array($pageKey, ['camera', 'commands', 'dataset-labeler'], true))
-                    <a href="{{ route($page['route'], ['robot_id' => $robotId]) }}" class="nav-link {{ $activePage === $pageKey ? 'is-active' : '' }}" @if ($activePage === $pageKey) aria-current="page" @endif>
+                    @continue(in_array($pageKey, $hiddenSidebarPages, true))
+                    @php
+                        $isActiveNav = $activePage === $pageKey
+                            || ($pageKey === 'advanced' && in_array($activePage, ['camera-settings', 'dataset-capture', 'dataset-labeler', 'commands'], true));
+                    @endphp
+                    <a href="{{ route($page['route'], ['robot_id' => $robotId]) }}" class="nav-link {{ $isActiveNav ? 'is-active' : '' }}" @if ($isActiveNav) aria-current="page" @endif>
                         <img src="{{ asset('icons/'.($navigationIcons[$pageKey] ?? 'activity').'.svg') }}" class="size-4 shrink-0" alt="" aria-hidden="true">
                         <span>{{ $page['label'] }}</span>
                     </a>
@@ -65,10 +75,6 @@
     </div>
     <div class="flex min-w-0 items-center gap-2 sm:gap-4">
         <button type="button" class="workspace-search-button" data-workspace-search-open aria-label="Search workspace" aria-haspopup="dialog" aria-controls="workspaceSearch"><img src="{{ asset('icons/search.svg') }}" class="size-4" alt="" aria-hidden="true"><span class="hidden xl:inline">Search workspace</span><kbd class="hidden text-[10px] text-zinc-400 xl:inline">Ctrl K</kbd></button>
-        <span id="movement_status" class="status-badge {{ $statusToneClass }}" role="status">
-            <span class="size-1.5 shrink-0 rounded-full bg-current" aria-hidden="true"></span>
-            <span data-status-label>{{ $latestStatus }}</span>
-        </span>
         <details class="account-menu">
             <summary class="icon-button" title="Account menu" aria-label="Account menu">
                 <img src="{{ asset('icons/shield-check.svg') }}" class="size-4" alt="" aria-hidden="true">

@@ -64,7 +64,7 @@ class CameraDetectionTest extends TestCase
         Storage::fake('public');
         $this->actingAs(User::factory()->admin()->create());
 
-        foreach (['efficientdet_lite2' => 'EfficientDet Lite2', 'efficientdet_lite0' => 'EfficientDet Lite0', 'waste_primary_20261026' => 'RobotSys Waste (7-Class)'] as $model => $name) {
+        foreach (['efficientdet_lite2' => 'EfficientDet Lite2', 'efficientdet_lite0' => 'EfficientDet Lite0', 'waste_primary_20261026' => 'YOLO26n Waste (6-Class)'] as $model => $name) {
             $this->postJson('/dashboard/api/camera/detections', $this->detectionPayload() + [
                 'detection_model' => $model,
                 'classification_model' => 'Untrusted model name',
@@ -424,7 +424,7 @@ async function harness(callbackSupport = true, cameraStream = null, protocol = '
     }
     const saved = [];
     const context = createContext({
-        console, document, window: { addEventListener() {}, location: { protocol } }, performance: { now: () => now }, URL,
+        console, document, window: { addEventListener() {}, location: { protocol } }, performance: { now: () => now }, URL, URLSearchParams,
         navigator: { mediaDevices: { getUserMedia: async () => stream, enumerateDevices: async () => [] } },
         AbortController, AbortSignal, DOMException, Option: class { constructor(label, value) { this.label = label; this.value = value; } },
         ResizeObserver: class { observe() {} },
@@ -690,7 +690,7 @@ try {
     await waitForModel();
     await page.waitForFunction(() => document.getElementById('cameraInferenceTime').textContent !== '--', null, { timeout: 20000 });
     assert.equal(await page.locator('#camera_status').textContent(), 'Live detection');
-    assert.match(await page.locator('#cameraActiveModel').textContent(), /RobotSys Waste/);
+    assert.match(await page.locator('#cameraActiveModel').textContent(), /YOLO26n Waste/);
     const trainedLabels = await page.locator('#cameraObjectSelect option').allTextContents();
     assert.ok(trainedLabels.every((label) => /^(plastic_bottle|other_plastic|plastic_wrapper|paper|metal_can|aluminum_can) \(/.test(label)));
     await page.locator('#stopCameraButton').click();

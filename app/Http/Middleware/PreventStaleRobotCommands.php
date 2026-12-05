@@ -18,7 +18,7 @@ class PreventStaleRobotCommands
     {
         // Allow START, STOP, and RESET commands in Direct Wi-Fi AP mode (192.168.4.1)
         // even when periodic database telemetry is not active.
-        if (config('services.robot.control_url')) {
+        if (config('services.robot.control_url') || $request->boolean('executed') || $request->boolean('failed')) {
             return $next($request);
         }
 

@@ -17,7 +17,7 @@ export function setPill(element, tone, label) {
     if (!element) {
         return;
     }
-    element.className = `inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium ring-1 ring-inset ${tones[tone] ?? tones.secondary}`;
+    element.className = `status-badge ${tones[tone] ?? tones.secondary}`;
     const labelTarget = element.querySelector?.('[data-status-label]');
     if (labelTarget) {
         labelTarget.textContent = label;

@@ -20,7 +20,7 @@ return [
         'vision_default' => env('ROBOT_VISION_MODEL', 'waste_primary_20261026'),
         'vision_models' => [
             'waste_primary_20261026' => [
-                'name' => 'RobotSys Waste (7-Class)',
+                'name' => 'YOLO26n Waste (6-Class)',
                 'path' => 'models/waste-primary-62dc4baca9bd.tflite',
                 'input_size' => 256,
                 'sha256' => 'b93f380f346d88acdfe30ce86296fdb99b00dd4296b8a9ac37820d8e23217176',

@@ -98,6 +98,11 @@ class RobotDashboardController extends Controller
                 'route' => 'robot.dashboard.logs',
                 'description' => 'Waste sorting totals, bin levels, and recorded activity logs',
             ],
+            'advanced' => [
+                'label' => 'Advanced Settings',
+                'route' => 'robot.dashboard.advanced',
+                'description' => '6-DOF arm calibration, camera settings, and YOLO dataset tools',
+            ],
         ];
     }
 }

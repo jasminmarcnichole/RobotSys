@@ -1,3 +1,7 @@
+@php
+    $stackReviewBelow = $activePage === 'control';
+@endphp
+
 <section id="camera" class="{{ $activePage === 'camera' ? 'control-panel' : '' }} flex flex-col gap-6">
     <div class="flex flex-wrap items-center justify-between gap-3">
         <div class="flex flex-wrap items-center gap-3">
@@ -15,7 +19,7 @@
         </div>
     </div>
 
-    <div class="grid min-w-0 gap-6 xl:grid-cols-[minmax(0,1.65fr)_minmax(280px,1fr)]">
+    <div class="{{ $stackReviewBelow ? 'flex min-w-0 flex-col gap-6' : 'grid min-w-0 gap-6 xl:grid-cols-[minmax(0,1.65fr)_minmax(280px,1fr)]' }}">
         <div class="min-w-0">
             <div class="camera-media">
                 <video id="cameraFeed" class="absolute inset-0 hidden size-full object-contain" autoplay muted playsinline aria-label="Live camera feed"></video>
@@ -61,7 +65,7 @@
             @endunless
             <p id="cameraMessage" class="message message-neutral mt-3" role="status" aria-live="polite">Camera is ready to connect.</p>
 
-            <details class="mt-4 rounded-xl border border-zinc-200/80 bg-zinc-50/40 px-4" open>
+            <details class="mt-4 rounded-xl border border-zinc-200/80 bg-zinc-50/40 px-4" @if ($activePage !== 'control') open @endif>
                 <summary class="flex min-h-12 cursor-pointer list-none items-center justify-between gap-3 text-sm font-semibold">
                     <span class="flex items-center gap-2"><img src="{{ asset('icons/settings-2.svg') }}" class="size-4 opacity-75" alt="" aria-hidden="true">Detection settings</span>
                     <img src="{{ asset('icons/chevron-down.svg') }}" class="details-chevron size-4 opacity-60" alt="" aria-hidden="true">
@@ -103,115 +107,146 @@
             </details>
         </div>
 
-        <aside class="min-w-0 xl:border-l xl:border-zinc-200/80 xl:pl-6" aria-labelledby="detection-review-heading">
+        <aside class="min-w-0 {{ $stackReviewBelow ? 'border-t border-zinc-200/80 pt-6' : 'xl:border-l xl:border-zinc-200/80 xl:pl-6' }}" aria-labelledby="detection-review-heading">
             <div class="section-heading">
                 <h3 id="detection-review-heading">Detection review</h3>
                 <span class="rounded-full bg-zinc-100 px-2.5 py-0.5 text-xs text-zinc-600"><span id="cameraObjectCount" class="font-semibold tabular-nums text-zinc-800">0</span> objects</span>
             </div>
-            <div class="mt-4 rounded-xl border border-zinc-200/80 bg-zinc-50/50 p-4">
-                <div class="field-group">
-                    <label for="cameraObjectSelect" class="field-label">Detected object</label>
-                    <select id="cameraObjectSelect" disabled class="form-input">
-                        <option value="">No detected objects</option>
-                    </select>
-                </div>
-                <dl class="mt-3.5 flex items-baseline justify-between gap-2">
-                    <dt class="text-xs text-zinc-500">Selected object</dt>
-                    <dd id="cameraObjectLabel" class="break-words text-sm font-semibold text-zinc-900">Awaiting detection</dd>
-                </dl>
-                <div class="mt-3 border-t border-zinc-200/70 pt-3">
-                    <div class="flex items-center justify-between gap-3 text-xs">
-                        <span class="text-zinc-500">Object confidence</span>
-                        <span id="cameraConfidenceLabel" class="font-semibold tabular-nums text-zinc-800">--</span>
-                    </div>
-                    <div class="progress-track mt-2"><span id="cameraConfidenceBar" class="progress-fill bg-emerald-600" style="width: 0%"></span></div>
-                    <div class="mt-3 grid grid-cols-2 gap-2 border-t border-zinc-200/70 pt-2.5 text-xs">
-                        <div>
-                            <span class="text-zinc-500">Arm Aim (S0):</span>
-                            <span id="cameraAimDirection" class="ml-1 font-semibold text-zinc-800">--</span>
+
+            <div class="mt-4 {{ $stackReviewBelow ? 'grid gap-5 md:grid-cols-2' : 'flex flex-col gap-4' }}">
+                <div class="flex min-w-0 flex-col gap-4">
+                    <div class="rounded-xl border border-zinc-200/80 bg-zinc-50/50 p-4">
+                        <div class="field-group">
+                            <label for="cameraObjectSelect" class="field-label">Detected object</label>
+                            <select id="cameraObjectSelect" disabled class="form-input">
+                                <option value="">No detected objects</option>
+                            </select>
                         </div>
-                        <div class="text-right">
-                            <span class="text-zinc-500">Sort Bin:</span>
-                            <span id="cameraTargetBin" class="ml-1 font-semibold text-emerald-700">--</span>
-                        </div>
-                    </div>
-                </div>
-            </div>
-            <div class="mt-3 rounded-xl border border-emerald-200/80 bg-emerald-50/40 p-3">
-                <label class="flex cursor-pointer items-center justify-between gap-2 text-xs font-semibold text-zinc-800">
-                    <span>Auto-Grab &amp; Sort when trash detected</span>
-                    <input type="checkbox" id="autoGrabToggle" @checked($cameraSetting->auto_grab_enabled ?? false) class="size-4 accent-emerald-700">
-                </label>
-                <label class="mt-2 flex cursor-pointer items-center justify-between gap-2 border-t border-emerald-200/60 pt-2 text-[11px] font-medium text-zinc-700">
-                    <span>Autonomous Approach &amp; Shovel Recovery (ESP32)</span>
-                    <input type="checkbox" id="autonomousApproachToggle" checked class="size-3.5 accent-emerald-700">
-                </label>
-                <p class="mt-1 text-[11px] text-zinc-500">Basket divider: Left = Plastic Waste · Right = General Waste. Missed grabs nudge onto the front shovel for re-detection.</p>
-                <button id="grabDetectedWasteButton" type="button" disabled class="button button-secondary mt-2.5 w-full">
-                    <span>Grab &amp; Verify Pickup Now</span>
-                </button>
-                <div class="mt-2 grid grid-cols-2 gap-2">
-                    <button id="recordPickupSuccessButton" type="button" disabled class="button border-emerald-300 bg-emerald-50 text-xs text-emerald-900 hover:bg-emerald-100 disabled:opacity-45">
-                        <span>Record Success</span>
-                    </button>
-                    <button id="recordPickupFailedButton" type="button" disabled class="button border-red-200 bg-red-50 text-xs text-red-900 hover:bg-red-100 disabled:opacity-45">
-                        <span>Record Failed</span>
-                    </button>
-                </div>
-                <p id="armGrabStatus" class="mt-1.5 text-xs text-zinc-600" role="status">Software verification ready — start camera or connect ESP32 (192.168.4.1)</p>
-            </div>
-            <img id="cameraEvidencePreview" class="mt-4 hidden aspect-video w-full rounded-xl border border-zinc-200 bg-zinc-100 object-contain" alt="Frame selected for operator review">
-            <button type="button" class="text-link mt-2 text-xs disabled:cursor-not-allowed disabled:opacity-40" data-reviewed-download disabled><img src="{{ asset('icons/arrow-down-to-line.svg') }}" class="size-3.5" alt="" aria-hidden="true">Download review frame</button>
-            <div class="field-group mt-4">
-                <label for="cameraTrashType" class="field-label">Waste category</label>
-                <select id="cameraTrashType" disabled required aria-describedby="cameraCategoryHelp" class="form-input">
-                    <option value="" selected disabled>Select material</option>
-                    <option>Plastic Waste</option>
-                    <option>General Waste</option>
-                    <option>Paper Waste</option>
-                    <option>Metal Waste</option>
-                    <option>Glass Waste</option>
-                    <option>Organic Waste</option>
-                </select>
-                <p id="cameraCategoryHelp" class="text-xs leading-5 text-zinc-500">Manual review required. Object detection does not identify material.</p>
-            </div>
-            <button id="saveCameraDetectionButton" type="button" disabled class="button button-primary mt-4 w-full">
-                <img src="{{ asset('icons/check.svg') }}" class="size-4 invert" alt="" aria-hidden="true">
-                <span>Confirm and save</span>
-            </button>
-            <section class="mt-6 border-t border-zinc-200/80 pt-5" aria-labelledby="camera-history-heading">
-                <div class="section-heading">
-                    <h3 id="camera-history-heading">Detection History</h3>
-                    <a href="{{ route('robot.dashboard.logs', ['source' => 'laptop_camera', 'robot_id' => $robotId]) }}" class="icon-button size-8 min-h-8 min-w-8" title="View saved camera logs" aria-label="View saved camera logs">
-                        <img src="{{ asset('icons/arrow-right.svg') }}" class="size-3.5" alt="" aria-hidden="true">
-                    </a>
-                </div>
-                <div id="cameraDetectionHistory" class="max-h-72 overflow-y-auto divide-y divide-zinc-100">
-                    @isset($cameraDetections)
-                        @forelse ($cameraDetections as $detection)
-                            <div class="detection-history-row" data-detection-id="{{ $detection->id }}">
-                                @if ($detection->camera_snapshot_url)
-                                    <a href="{{ $detection->camera_snapshot_url }}" target="_blank" rel="noopener noreferrer" class="shrink-0" aria-label="Open saved detection snapshot">
-                                        <img src="{{ $detection->camera_snapshot_url }}" class="h-12 w-16 rounded-lg border border-zinc-200 bg-zinc-100 object-contain" alt="{{ $detection->detected_object_label ?? 'Saved detection' }}" loading="lazy">
-                                    </a>
-                                @endif
-                                <div class="min-w-0 flex-1">
-                                    <div class="flex items-start justify-between gap-2 text-sm font-medium">
-                                        <p class="break-words">{{ $detection->detected_object_label ?? 'Reviewed object' }}</p>
-                                        <span class="shrink-0 text-xs tabular-nums text-zinc-500">{{ $detection->detection_confidence !== null ? number_format((float) $detection->detection_confidence, 0).'%' : '--' }}</span>
-                                    </div>
-                                    <p class="mt-0.5 break-words text-xs text-zinc-500">{{ $detection->last_detected_trash_type ?? 'Uncategorized' }}</p>
-                                    <p class="mt-0.5 text-xs text-zinc-400">{{ $detection->created_at?->format('M d, h:i A') }}</p>
+                        <dl class="mt-3.5 flex items-baseline justify-between gap-2">
+                            <dt class="text-xs text-zinc-500">Selected object</dt>
+                            <dd id="cameraObjectLabel" class="break-words text-sm font-semibold text-zinc-900">Awaiting detection</dd>
+                        </dl>
+                        <div class="mt-3 border-t border-zinc-200/70 pt-3">
+                            <div class="flex items-center justify-between gap-3 text-xs">
+                                <span class="text-zinc-500">Object confidence</span>
+                                <span id="cameraConfidenceLabel" class="font-semibold tabular-nums text-zinc-800">--</span>
+                            </div>
+                            <div class="progress-track mt-2"><span id="cameraConfidenceBar" class="progress-fill bg-emerald-600" style="width: 0%"></span></div>
+                            <div class="mt-3 grid grid-cols-2 gap-2 border-t border-zinc-200/70 pt-2.5 text-xs">
+                                <div>
+                                    <span class="text-zinc-500">Arm Aim (S0):</span>
+                                    <span id="cameraAimDirection" class="ml-1 font-semibold text-zinc-800">--</span>
+                                </div>
+                                <div class="text-right">
+                                    <span class="text-zinc-500">Sort Bin:</span>
+                                    <span id="cameraTargetBin" class="ml-1 font-semibold text-emerald-700">--</span>
+                                </div>
+                                <div>
+                                    <span class="text-zinc-500">Reach (S1–S3):</span>
+                                    <span id="cameraArmReach" class="ml-1 font-semibold text-zinc-800">--</span>
+                                </div>
+                                <div class="text-right">
+                                    <span class="text-zinc-500">Wrist Roll (S4):</span>
+                                    <span id="cameraWristRoll" class="ml-1 font-semibold text-zinc-800">--</span>
                                 </div>
                             </div>
-                        @empty
-                            <p class="empty-state">No saved camera detections yet.</p>
-                        @endforelse
-                    @else
-                        <p class="empty-state">No saved camera detections yet.</p>
-                    @endisset
+                        </div>
+                    </div>
+
+                    <div class="flex flex-col gap-3">
+                        <img id="cameraEvidencePreview" class="hidden aspect-video w-full rounded-xl border border-zinc-200 bg-zinc-100 object-contain" alt="Frame selected for operator review">
+                        <button type="button" class="text-link self-start text-xs disabled:cursor-not-allowed disabled:opacity-40" data-reviewed-download disabled><img src="{{ asset('icons/arrow-down-to-line.svg') }}" class="size-3.5" alt="" aria-hidden="true">Download review frame</button>
+                        <div class="field-group">
+                            <label for="cameraTrashType" class="field-label">Waste category</label>
+                            <select id="cameraTrashType" disabled required aria-describedby="cameraCategoryHelp" class="form-input">
+                                <option value="" selected disabled>Select material</option>
+                                <option>Plastic Waste</option>
+                                <option>General Waste</option>
+                                <option>Paper Waste</option>
+                                <option>Metal Waste</option>
+                                <option>Glass Waste</option>
+                                <option>Organic Waste</option>
+                            </select>
+                            <p id="cameraCategoryHelp" class="text-xs leading-5 text-zinc-500">Manual review required. Object detection does not identify material.</p>
+                        </div>
+                        <button id="saveCameraDetectionButton" type="button" disabled class="button button-primary w-full">
+                            <img src="{{ asset('icons/check.svg') }}" class="size-4 invert" alt="" aria-hidden="true">
+                            <span>Confirm and save</span>
+                        </button>
+                    </div>
                 </div>
-            </section>
+
+                <div class="flex min-w-0 flex-col gap-4">
+                    <div class="flex flex-col gap-3 rounded-xl border border-emerald-200/80 bg-emerald-50/45 p-4">
+                        <div class="divide-y divide-emerald-200/70">
+                            <label class="flex cursor-pointer items-center justify-between gap-3 pb-3 text-base font-semibold leading-snug text-zinc-900">
+                                <span>Auto-Grab &amp; Sort when trash detected</span>
+                                <input type="checkbox" id="autoGrabToggle" @checked($cameraSetting->auto_grab_enabled ?? false) class="size-5 shrink-0 cursor-pointer accent-emerald-700">
+                            </label>
+                            <label class="flex cursor-pointer items-center justify-between gap-3 py-3 text-sm font-semibold leading-snug text-zinc-800">
+                                <span>Autonomous Approach &amp; Shovel Recovery (ESP32)</span>
+                                <input type="checkbox" id="autonomousApproachToggle" checked class="size-5 shrink-0 cursor-pointer accent-emerald-700">
+                            </label>
+                            <label class="flex cursor-pointer items-center justify-between gap-3 pt-3 text-sm font-semibold leading-snug text-zinc-800">
+                                <span>Show Grab-Zone Guide Lines (Overlay)</span>
+                                <input type="checkbox" id="showGrabGuidesToggle" class="size-5 shrink-0 cursor-pointer accent-emerald-700">
+                            </label>
+                        </div>
+                        <p class="text-xs leading-5 text-zinc-600">Dynamic aim blends Shovel &amp; Front poses, twists Ch 4 right to 180&deg; for wide/flat trash, and sorts Left = Plastic Waste &middot; Right = General Waste.</p>
+                        <div class="grid grid-cols-2 gap-2.5">
+                            <button id="grabDetectedWasteButton" type="button" disabled class="button button-secondary min-h-11 w-full text-sm font-semibold">
+                                <span>Grab &amp; Verify Now</span>
+                            </button>
+                            <button id="testAimOnlyButton" type="button" disabled class="button button-secondary min-h-11 w-full text-sm font-semibold" title="Move arm over detected trash with gripper open (no drop cycle)">
+                                <span>Test Aim Only</span>
+                            </button>
+                        </div>
+                        <div class="grid grid-cols-2 gap-2.5">
+                            <button id="recordPickupSuccessButton" type="button" disabled class="button min-h-11 border-emerald-300 bg-emerald-50 text-sm font-semibold text-emerald-900 hover:bg-emerald-100 disabled:opacity-45">
+                                <span>Record Success</span>
+                            </button>
+                            <button id="recordPickupFailedButton" type="button" disabled class="button min-h-11 border-red-200 bg-red-50 text-sm font-semibold text-red-900 hover:bg-red-100 disabled:opacity-45">
+                                <span>Record Failed</span>
+                            </button>
+                        </div>
+                        <p id="armGrabStatus" class="text-sm leading-5 text-zinc-700" role="status">Software verification ready — start camera or connect ESP32 (192.168.4.1)</p>
+                    </div>
+
+                    <section class="{{ $stackReviewBelow ? '' : 'border-t border-zinc-200/80 pt-4' }}" aria-labelledby="camera-history-heading">
+                        <div class="section-heading">
+                            <h3 id="camera-history-heading">Detection History</h3>
+                            <a href="{{ route('robot.dashboard.logs', ['source' => 'laptop_camera', 'robot_id' => $robotId]) }}" class="icon-button size-8 min-h-8 min-w-8" title="View saved camera logs" aria-label="View saved camera logs">
+                                <img src="{{ asset('icons/arrow-right.svg') }}" class="size-3.5" alt="" aria-hidden="true">
+                            </a>
+                        </div>
+                        <div id="cameraDetectionHistory" class="max-h-72 overflow-y-auto divide-y divide-zinc-100">
+                            @isset($cameraDetections)
+                                @forelse ($cameraDetections as $detection)
+                                    <div class="detection-history-row" data-detection-id="{{ $detection->id }}">
+                                        @if ($detection->camera_snapshot_url)
+                                            <a href="{{ $detection->camera_snapshot_url }}" target="_blank" rel="noopener noreferrer" class="shrink-0" aria-label="Open saved detection snapshot">
+                                                <img src="{{ $detection->camera_snapshot_url }}" class="h-12 w-16 rounded-lg border border-zinc-200 bg-zinc-100 object-contain" alt="{{ $detection->detected_object_label ?? 'Saved detection' }}" loading="lazy">
+                                            </a>
+                                        @endif
+                                        <div class="min-w-0 flex-1">
+                                            <div class="flex items-start justify-between gap-2 text-sm font-medium">
+                                                <p class="break-words">{{ $detection->detected_object_label ?? 'Reviewed object' }}</p>
+                                                <span class="shrink-0 text-xs tabular-nums text-zinc-500">{{ $detection->detection_confidence !== null ? number_format((float) $detection->detection_confidence, 0).'%' : '--' }}</span>
+                                            </div>
+                                            <p class="mt-0.5 break-words text-xs text-zinc-500">{{ $detection->last_detected_trash_type ?? 'Uncategorized' }}</p>
+                                            <p class="mt-0.5 text-xs text-zinc-400">{{ $detection->created_at?->format('M d, h:i A') }}</p>
+                                        </div>
+                                    </div>
+                                @empty
+                                    <p class="empty-state">No saved camera detections yet.</p>
+                                @endforelse
+                            @else
+                                <p class="empty-state">No saved camera detections yet.</p>
+                            @endisset
+                        </div>
+                    </section>
+                </div>
+            </div>
         </aside>
     </div>
 </section>
