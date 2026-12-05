@@ -521,6 +521,7 @@ JS;
             ->assertOk()
             ->assertSee('Advanced Settings')
             ->assertSee('Camera Settings')
+            ->assertSee('Camera Workbench')
             ->assertSee('Dataset Capture')
             ->assertSee('Box Labeler');
 
@@ -530,7 +531,10 @@ JS;
             ->assertSee('id="quickStartAutoCleanButton"', false)
             ->assertSee('id="quickStopRobotButton"', false)
             ->assertSee('id="showGrabGuidesToggle"', false)
-            ->assertSee('Autonomous Approach &amp; Shovel Recovery (ESP32)', false)
+            ->assertSee('id="autonomousApproachToggle"', false)
+            ->assertSee('Auto-Pick Up Trash')
+            ->assertSee('Drive Closer to Trash')
+            ->assertSee('Show Pickup Guide Lines')
             ->assertSee('id="testAimOnlyButton"', false)
             ->assertSee('id="cameraArmReach"', false)
             ->assertSee('id="cameraWristRoll"', false)

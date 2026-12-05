@@ -197,12 +197,17 @@ class RobotActivityLogTest extends TestCase
             ->assertSee('Reported bin level')
             ->assertSee('Collection load')
             ->assertSee('Empty / Reset Bins')
+            ->assertSee('id="resetBinsButton" type="button" class="button button-danger', false)
+            ->assertSee('id="resetBinsWarningDialog"', false)
+            ->assertSee('Empty &amp; Reset Recycle Bins?', false)
             ->assertSee('20%')
-            ->assertSee('Successful pickups')
+            ->assertSee('Pickup Results')
             ->assertSee('Waste counts')
             ->assertSee('Category / object')
             ->assertSee('Confidence')
             ->assertSee('4 successful')
+            ->assertSee('2 unsuccessful')
+            ->assertSee('text-red-700">2 unsuccessful<', false)
             ->assertSee('3 plastic')
             ->assertSee('1 general')
             ->assertSee('Plastic Waste')
@@ -211,12 +216,13 @@ class RobotActivityLogTest extends TestCase
             ->assertDontSee('>browser_only_review<', false)
             ->assertDontSee('logRobotId')
             ->assertDontSee('Robot ID')
-            ->assertDontSee('2 failed')
             ->assertDontSee('Robot / source')
             ->assertDontSee('<th scope="col" class="text-right">Battery</th>', false)
             ->assertDontSee('<th scope="col" class="text-right">Detected</th>', false)
             ->assertDontSee('<th scope="col">Snapshot</th>', false)
-            ->assertDontSee('<th scope="col">Remarks</th>', false);
+            ->assertDontSee('<th scope="col">Remarks</th>', false)
+            ->assertDontSee('Review camera detections')
+            ->assertDontSee('Count-based estimate from verified pickups and robot telemetry.');
 
         $this->assertSame([$wasteRecord->id], $response->viewData('logs')->pluck('id')->all());
     }

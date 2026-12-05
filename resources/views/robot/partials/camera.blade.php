@@ -177,39 +177,48 @@
                 </div>
 
                 <div class="flex min-w-0 flex-col gap-4">
-                    <div class="flex flex-col gap-3 rounded-xl border border-emerald-200/80 bg-emerald-50/45 p-4">
+                    <div class="flex flex-col gap-3.5 rounded-xl border border-emerald-200/80 bg-emerald-50/45 p-4">
                         <div class="divide-y divide-emerald-200/70">
-                            <label class="flex cursor-pointer items-center justify-between gap-3 pb-3 text-base font-semibold leading-snug text-zinc-900">
-                                <span>Auto-Grab &amp; Sort when trash detected</span>
+                            <label class="flex cursor-pointer items-center justify-between gap-3 pb-3">
+                                <span class="min-w-0">
+                                    <span class="block text-base font-bold leading-snug text-zinc-950">Auto-Pick Up Trash</span>
+                                    <span class="mt-0.5 block text-xs leading-5 text-zinc-600">Automatically grabs and sorts trash when the camera sees it.</span>
+                                </span>
                                 <input type="checkbox" id="autoGrabToggle" @checked($cameraSetting->auto_grab_enabled ?? false) class="size-5 shrink-0 cursor-pointer accent-emerald-700">
                             </label>
-                            <label class="flex cursor-pointer items-center justify-between gap-3 py-3 text-sm font-semibold leading-snug text-zinc-800">
-                                <span>Autonomous Approach &amp; Shovel Recovery (ESP32)</span>
+                            <label class="flex cursor-pointer items-center justify-between gap-3 py-3">
+                                <span class="min-w-0">
+                                    <span class="block text-sm font-bold leading-snug text-zinc-900">Drive Closer to Trash</span>
+                                    <span class="mt-0.5 block text-xs leading-5 text-zinc-600">Moves the robot forward when trash is still too far to reach.</span>
+                                </span>
                                 <input type="checkbox" id="autonomousApproachToggle" checked class="size-5 shrink-0 cursor-pointer accent-emerald-700">
                             </label>
-                            <label class="flex cursor-pointer items-center justify-between gap-3 pt-3 text-sm font-semibold leading-snug text-zinc-800">
-                                <span>Show Grab-Zone Guide Lines (Overlay)</span>
+                            <label class="flex cursor-pointer items-center justify-between gap-3 pt-3">
+                                <span class="min-w-0">
+                                    <span class="block text-sm font-bold leading-snug text-zinc-900">Show Pickup Guide Lines</span>
+                                    <span class="mt-0.5 block text-xs leading-5 text-zinc-600">Shows helper lines on the camera screen for the pickup zone.</span>
+                                </span>
                                 <input type="checkbox" id="showGrabGuidesToggle" class="size-5 shrink-0 cursor-pointer accent-emerald-700">
                             </label>
                         </div>
-                        <p class="text-xs leading-5 text-zinc-600">Dynamic aim blends Shovel &amp; Front poses, twists Ch 4 right to 180&deg; for wide/flat trash, and sorts Left = Plastic Waste &middot; Right = General Waste.</p>
+                        <p class="rounded-lg bg-white/85 px-3 py-2 text-xs font-medium leading-5 text-zinc-700 ring-1 ring-inset ring-emerald-200/70">Automatic sorting: <strong class="font-semibold text-zinc-950">Left = Plastic Waste</strong> &middot; <strong class="font-semibold text-zinc-950">Right = General Waste</strong>.</p>
                         <div class="grid grid-cols-2 gap-2.5">
-                            <button id="grabDetectedWasteButton" type="button" disabled class="button button-secondary min-h-11 w-full text-sm font-semibold">
-                                <span>Grab &amp; Verify Now</span>
+                            <button id="grabDetectedWasteButton" type="button" disabled class="button button-secondary min-h-11 w-full text-sm font-semibold text-zinc-900">
+                                <span>Pick Up Now</span>
                             </button>
-                            <button id="testAimOnlyButton" type="button" disabled class="button button-secondary min-h-11 w-full text-sm font-semibold" title="Move arm over detected trash with gripper open (no drop cycle)">
-                                <span>Test Aim Only</span>
+                            <button id="testAimOnlyButton" type="button" disabled class="button button-secondary min-h-11 w-full text-sm font-semibold text-zinc-900" title="Point the arm toward detected trash without grabbing">
+                                <span>Test Aim</span>
                             </button>
                         </div>
                         <div class="grid grid-cols-2 gap-2.5">
                             <button id="recordPickupSuccessButton" type="button" disabled class="button min-h-11 border-emerald-300 bg-emerald-50 text-sm font-semibold text-emerald-900 hover:bg-emerald-100 disabled:opacity-45">
-                                <span>Record Success</span>
+                                <span>Pickup Worked</span>
                             </button>
                             <button id="recordPickupFailedButton" type="button" disabled class="button min-h-11 border-red-200 bg-red-50 text-sm font-semibold text-red-900 hover:bg-red-100 disabled:opacity-45">
-                                <span>Record Failed</span>
+                                <span>Pickup Missed</span>
                             </button>
                         </div>
-                        <p id="armGrabStatus" class="text-sm leading-5 text-zinc-700" role="status">Software verification ready — start camera or connect ESP32 (192.168.4.1)</p>
+                        <p id="armGrabStatus" class="text-sm leading-5 text-zinc-700" role="status">Ready — turn on the camera to detect and pick up trash.</p>
                     </div>
 
                     <section class="{{ $stackReviewBelow ? '' : 'border-t border-zinc-200/80 pt-4' }}" aria-labelledby="camera-history-heading">

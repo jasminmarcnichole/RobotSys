@@ -829,12 +829,15 @@ if (dashboard) {
     });
 
     const resetBinsBtn = document.getElementById('resetBinsButton');
+    const resetBinsDialog = document.getElementById('resetBinsWarningDialog');
+    const cancelResetBinsBtn = document.getElementById('cancelResetBinsButton');
+    const confirmResetBinsBtn = document.getElementById('confirmResetBinsButton');
     if (resetBinsBtn && dashboard.urls?.resetBins) {
-        resetBinsBtn.addEventListener('click', async () => {
-            if (!window.confirm('Empty both rear bins and reset plastic waste, general waste, and reference load to 0%?')) {
-                return;
-            }
+        const executeResetBins = async () => {
             resetBinsBtn.disabled = true;
+            if (confirmResetBinsBtn) {
+                confirmResetBinsBtn.disabled = true;
+            }
             setText('resetBinsStatus', 'Resetting bin counts...');
             try {
                 const result = await requestJson(dashboard.urls.resetBins, {
@@ -849,6 +852,34 @@ if (dashboard) {
                 setText('resetBinsStatus', error.message || 'Could not reset bins.');
             } finally {
                 resetBinsBtn.disabled = false;
+                if (confirmResetBinsBtn) {
+                    confirmResetBinsBtn.disabled = false;
+                }
+                if (resetBinsDialog?.open) {
+                    resetBinsDialog.close();
+                }
+            }
+        };
+
+        resetBinsBtn.addEventListener('click', () => {
+            const plasticCount = count(controlTelemetry?.plastic_waste_count);
+            const generalCount = count(controlTelemetry?.general_waste_count);
+            setText('resetBinsWarningCounts', `Plastic ${plasticCount} · General ${generalCount}`);
+
+            if (resetBinsDialog && typeof resetBinsDialog.showModal === 'function') {
+                resetBinsDialog.showModal();
+                return;
+            }
+            if (window.confirm('Warning: Empty both rear recycle bins and reset Plastic Waste, General Waste, and Collection Load to 0%?')) {
+                executeResetBins();
+            }
+        });
+
+        cancelResetBinsBtn?.addEventListener('click', () => resetBinsDialog?.close());
+        confirmResetBinsBtn?.addEventListener('click', executeResetBins);
+        resetBinsDialog?.addEventListener('click', (event) => {
+            if (event.target === resetBinsDialog) {
+                resetBinsDialog.close();
             }
         });
     }
